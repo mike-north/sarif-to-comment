@@ -125,8 +125,7 @@ describe('readPullRequestState', () => {
   });
 
   test('leaves out a pending review and its inline comments, which only their author can see', async () => {
-    const { submitted_at: _submittedAt, ...unsubmitted } = REVIEW;
-    const pending = { ...unsubmitted, id: 22, state: 'PENDING' };
+    const pending = { ...REVIEW, id: 22, state: 'PENDING', submitted_at: undefined };
     const state = await readPullRequestState(7, fakeReads({
       reviews: [REVIEW, pending],
       inline: [INLINE, { ...INLINE, id: 32, pull_request_review_id: 22 }],
@@ -139,12 +138,13 @@ describe('readPullRequestState', () => {
       conversation: [{ ...CONVERSATION, user: null }],
       reviews: [{ ...REVIEW, body: null, commit_id: null }],
     }));
-    const [review, comment] = state.comments;
-    assert.equal(review?.body, '');
-    assert.equal(review.commit, null);
-    assert.equal(comment?.author, null);
-    assert.equal(comment.authorType, null);
-    assert.equal(comment.body, '/inspected');
+    assert.deepEqual(
+      state.comments.map(({ kind, author, authorType, body, commit }) => ({ kind, author, authorType, body, commit })),
+      [
+        { kind: 'review', author: 'review-bot', authorType: 'Bot', body: '', commit: null },
+        { kind: 'conversation', author: null, authorType: null, body: '/inspected', commit: null },
+      ],
+    );
   });
 
   test('a failed listing rejects with its own error instead of giving a partial state', async () => {
