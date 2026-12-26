@@ -856,6 +856,23 @@ export interface IPullRequestSnapshot {
   readonly labels: readonly string[];
 }
 
+/** A paginated REST listing of a repository. */
+export interface IListItemsRequest {
+  readonly owner: string;
+  readonly repo: string;
+  /** The path below the repository, such as `/pulls/7/reviews`. */
+  readonly suffix: string;
+  /** What the listing is called in an error. */
+  readonly what: string;
+}
+
+/** Whose pull request it is, and the commit it is at now. */
+export interface IPullRequestHead {
+  readonly headCommit: string;
+  /** Null when the author's account no longer exists. */
+  readonly author: string | null;
+}
+
 /** A pull request whose body or comments reference another pull request (a cross-reference backlink). */
 export interface ICrossReferencingPullRequest extends IListedPullRequest {
   /** The repository holding it (`owner/name`), as GitHub names it: always the requested one, possibly in another letter case. */
@@ -915,6 +932,11 @@ export interface IGitHubClient {
   readonly listOpenPullRequestsByBranchPrefix: (request: ISweepPageRequest & { readonly branchPrefix: string }) => Promise<IOpenPullRequestPage>;
   readonly listOpenPullRequestsByLabel: (request: ISweepPageRequest & { readonly label: string }) => Promise<IOpenPullRequestPage>;
   readonly readRepository: (request: { readonly owner: string; readonly repo: string }) => Promise<IRepositorySnapshot>;
+  /** Every item of a paginated listing, given its path below the repository; the caller checks the items. */
+  readonly listItems: (request: IListItemsRequest) => Promise<readonly unknown[]>;
+  readonly readPullRequestHead: (request: IPullRequestDestination) => Promise<IPullRequestHead>;
+  /** Whether an account may write to the repository; false for a login GitHub does not know. */
+  readonly mayWrite: (request: { readonly owner: string; readonly repo: string; readonly login: string }) => Promise<boolean>;
   readonly getPullRequest: (request: IPullRequestDestination) => Promise<IPullRequestSnapshot>;
   readonly listCrossReferencingPullRequests: (request: IPullRequestDestination) => Promise<readonly ICrossReferencingPullRequest[]>;
   readonly closePullRequest: (request: IPullRequestDestination) => Promise<void>;
@@ -3002,6 +3024,35 @@ export function createGitHubClient(options: ICreateGitHubClientOptions): IGitHub
     return { fullName, defaultBranch: hostString(optionalMember(body, 'default_branch'), 'repository default branch') };
   }
 
+  async function listItems({ owner, repo, suffix, what }: IListItemsRequest): Promise<readonly unknown[]> {
+    requireInput(isRepoName(owner) && isRepoName(repo), 'owner and repo must be names');
+    return listAll(owner, repo, suffix, what);
+  }
+
+  async function readPullRequestHead({ owner, repo, pullNumber }: IPullRequestDestination): Promise<IPullRequestHead> {
+    requireDestination({ owner, repo, pullNumber });
+    const { body: pull } = await restGet(`${API_ORIGIN}${repoPath(owner, repo)}/pulls/${String(pullNumber)}`, 'pull request read');
+    const what = `pull request ${String(pullNumber)} answer`;
+    if (optionalMember(pull, 'number') !== pullNumber) throw new GitHubError('malformed-response', `The ${what} names another pull request.`);
+    const headCommit = hostString(optionalMember(pull, 'head', 'sha'), `${what}'s head commit`);
+    const user = optionalMember(pull, 'user');
+    return { headCommit, author: user === null ? null : hostString(optionalMember(user, 'login'), `${what}'s author`) };
+  }
+
+  /** @see https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user */
+  async function mayWrite({ owner, repo, login }: { readonly owner: string; readonly repo: string; readonly login: string }): Promise<boolean> {
+    requireInput(isRepoName(owner) && isRepoName(repo) && login !== '', 'owner, repo and login must be names');
+    const response = await send('GET', `${API_ORIGIN}${repoPath(owner, repo)}/collaborators/${encodeURIComponent(login)}/permission`);
+    if (response.status === 404) return false;
+    if (!response.ok) throw await statusError(response, 'permission read');
+    const permission = optionalMember(await jsonBody(response, 'permission'), 'permission');
+    // GitHub reports "maintain" as "write" here, and "triage" as "read".
+    if (permission !== 'admin' && permission !== 'write' && permission !== 'read' && permission !== 'none') {
+      throw new GitHubError('malformed-response', 'The permission answer names no known permission.');
+    }
+    return permission === 'admin' || permission === 'write';
+  }
+
   async function getPullRequest({
     owner: ownerInput,
     repo: repoInput,
@@ -3185,6 +3236,9 @@ export function createGitHubClient(options: ICreateGitHubClientOptions): IGitHub
     listOpenPullRequestsByBranchPrefix,
     listOpenPullRequestsByLabel,
     readRepository,
+    listItems,
+    readPullRequestHead,
+    mayWrite,
     getPullRequest,
     listCrossReferencingPullRequests,
     closePullRequest,

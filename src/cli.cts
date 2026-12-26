@@ -20,6 +20,7 @@
  *   merge               several tools' SARIF as one     unifySarif (private)
  *   preview             the planned review, from a      previewSarifReview (private)
  *                       local checkout
+ *   assess              pass, warn or fail               assessReview (private)
  *   publish             create the GitHub review         publishSarifReview
  *                       (a draft; --submit: submitted;
  *                       --delivery, --edits, --grouped-edits,
@@ -89,6 +90,10 @@ import { LABEL_RULE, isLabelName } from './suggestion-pr-convention.cjs';
 import type { IInspectSarifOptions } from './sarif-inspection.cjs';
 import { addStagedChangesToSarifWithUntypedInput } from './staged-changes.cjs';
 import type { IStagedChangesReceipt } from './staged-changes.cjs';
+import { PROVISIONAL_REVIEW_POLICY, assessReview } from './assess-review.cjs';
+import type { AssessReviewOutcome, IAssessReviewReads } from './assess-review.cjs';
+import { createGitHubClient } from './github.cjs';
+import type { ICreateGitHubClientOptions, IGitHubClient } from './github.cjs';
 import { previewSarifReview } from './preview-sarif-review.cjs';
 import { unifySarif } from './unify-sarif.cjs';
 import type { Completeness, IUnifySource } from './unify-sarif.cjs';
@@ -114,13 +119,14 @@ type CliCommand =
   | 'add-staged-changes'
   | 'merge'
   | 'preview'
+  | 'assess'
   | 'validate'
   | 'publish'
   | 'close-suggestion-prs';
 
 /** The commands, in workflow order. */
 const COMMANDS: readonly CliCommand[] = [
-  'init', 'add-comment', 'remove-comment', 'group-fixes', 'ungroup-fixes', 'inspect', 'add-staged-changes', 'merge', 'preview', 'validate', 'publish', 'close-suggestion-prs',
+  'init', 'add-comment', 'remove-comment', 'group-fixes', 'ungroup-fixes', 'inspect', 'add-staged-changes', 'merge', 'preview', 'assess', 'validate', 'publish', 'close-suggestion-prs',
 ];
 
 /**
@@ -129,7 +135,12 @@ const COMMANDS: readonly CliCommand[] = [
  * authenticated user as well as the review context, publication validates its
  * transport itself, and cleanup checks for its own methods.
  */
-type CliInternals = IValidateSarifReviewInternals & ICloseSuggestionPullRequestsInternals;
+type CliInternals = IValidateSarifReviewInternals & ICloseSuggestionPullRequestsInternals & {
+  /** The client `assess` reads a pull request with. */
+  readonly createAssessmentClient?: ((options: ICreateGitHubClientOptions) => IAssessmentClient) | undefined;
+};
+
+type IAssessmentClient = Pick<IGitHubClient, 'listItems' | 'mayWrite' | 'readPullRequestHead'>;
 
 /** Exit statuses for non-publication outcomes (§5). */
 const EXIT: Readonly<{ ok: 0; usage: 1; error: 1; refused: 2 }> = Object.freeze({ ok: 0, usage: 1, error: 1, refused: 2 });
@@ -161,6 +172,9 @@ const PUBLISH_EXIT: Readonly<{ published: 0; blocked: 2; uncertain: 3; rejected:
   uncertain: 3,
   rejected: 1,
 });
+
+/** Exit statuses for assessment (docs/merge-preview-assess-contract.md): 2 keeps meaning refused input, so a failing result has its own. */
+const ASSESS_EXIT: Readonly<Record<AssessReviewOutcome['status'], number>> = Object.freeze({ pass: 0, warn: 0, refused: 2, incomplete: 3, fail: 4 });
 
 /** Exit statuses for merging (docs/merge-preview-assess-contract.md): an incomplete composite is written, but is not a success. */
 const MERGE_EXIT: Readonly<Record<Completeness, number>> = Object.freeze({ complete: 0, caveated: 0, incomplete: 3 });
@@ -244,7 +258,7 @@ by hand, never as suggestions; review-body and manual-group are used only when
 listed.
 `;
 
-const CREDENTIALS = md`Credentials (validate, publish and close-suggestion-prs only):
+const CREDENTIALS = md`Credentials (validate, publish, close-suggestion-prs, and assess with --pull):
   GH_TOKEN, or else GITHUB_TOKEN: a GitHub personal access token or user token.
   GitHub App installation tokens (including the automatic Actions token) are
   not supported. There is no token flag.
@@ -278,6 +292,8 @@ Usage:
   sarif-to-comment merge --source NAME=FILE [...] --output FILE [options]
   sarif-to-comment preview --sarif FILE --repo OWNER/REPO --pull N
                    --commit FULLSHA --base REF --worktree DIR [options]
+  sarif-to-comment assess --sarif FILE --commit FULLSHA
+                   [--repo OWNER/REPO --pull N] [options]
   sarif-to-comment validate --sarif FILE --repo OWNER/REPO --pull N
                    --commit FULLSHA [options]
   sarif-to-comment publish --sarif FILE --repo OWNER/REPO --pull N
@@ -305,6 +321,7 @@ Commands:
                        document.
   merge                Merge the SARIF of several tools into one document.
   preview              Show the planned review, using only a local checkout.
+  assess               Report whether the findings pass, warn or fail.
   validate             Check, without publishing, that a SARIF file can be
                        published.
   publish              Publish a SARIF file as one GitHub pull request review
@@ -329,7 +346,8 @@ Exit status:
      pull requests
   3  uncertain: delivery could not be confirmed; retry with the same --state;
      cleanup incomplete (safe to run again); merged, but a source produced
-     nothing usable
+     nothing usable; assessed, but a tool did not complete
+  4  the assessed findings fail
   1  usage error, unreadable file, refused request, incomplete validation,
      cleanup candidates over the limit, or operational failure
 `,
@@ -619,6 +637,52 @@ ${REVIEW_TARGET_OPTIONS}  --base REF                     The pull request's base
 ${FORMAT_OPTION}
 Exit status: 0 shown; 2 blocked, so there is no review to show, with every
 problem listed; 1 usage error, unreadable file or operational failure.
+`,
+  assess: md`sarif-to-comment assess — report whether the findings pass, warn or fail
+
+Usage:
+  sarif-to-comment assess --sarif FILE --commit FULLSHA
+                          [--repo OWNER/REPO --pull N]
+                          [--updated-findings as-new|as-unchanged]
+                          [--silent-findings ignore|assess]
+                          [--pull-request-bypass published-before|includes-later]
+                          [--source-root ABSOLUTE_FILE_URI]
+                          [--format human|json|toon]
+
+Errors fail, warnings warn, and a finding of kind "review" fails until someone
+with write access acknowledges it by commenting "/inspected KEY" on the pull
+request. The comments are read only with --repo and --pull, which need a token.
+Nothing is posted: no comment, and no status on the commit.
+
+Options:
+  --sarif FILE                   SARIF 2.1.0 JSON file of a complete analysis.
+  --commit FULLSHA               Full 40-character commit it is about. With
+                                 --pull, it must be the pull request's head.
+  --repo OWNER/REPO              Repository of the pull request ...
+  --pull N                       ... and its number. Give both or neither.
+  --updated-findings as-new|as-unchanged
+                                 How to count findings marked "updated". There
+                                 is no default: without it they are refused.
+  --silent-findings ignore|assess
+                                 Whether unchanged and suppressed findings
+                                 affect the result (default ignore; provisional).
+  --pull-request-bypass published-before|includes-later
+                                 Whether a bypass of the whole pull request
+                                 covers findings that appear after it (default
+                                 published-before; provisional). Until published
+                                 comments record their findings, the default
+                                 covers none.
+  --source-root ABSOLUTE_FILE_URI
+                                 Repository root in the SARIF producer's file
+                                 system (file:///.../ ending in "/").
+${FORMAT_OPTION}
+Exit status:
+  0  pass, or pass with warnings
+  4  fail
+  3  no failure found, but a tool did not complete its analysis
+  2  refused: invalid SARIF, another commit, or a finding it is not decided how
+     to count
+  1  usage error, unreadable file or operational failure
 `,
   validate: md`sarif-to-comment validate — check that a SARIF file can be published
 
@@ -1951,6 +2015,72 @@ async function preview(argv: readonly string[], { cwd }: IHandlerContext): Promi
 }
 
 // ---------------------------------------------------------------------------
+// assess
+// ---------------------------------------------------------------------------
+
+/** An option whose value must be one of `choices`; throws UsageError. */
+function choiceFlag<T extends string>(values: ReadonlyMap<string, string>, flag: string, choices: readonly T[]): T | undefined {
+  const value = values.get(flag);
+  if (value === undefined) return undefined;
+  const match = choices.find((choice) => choice === value);
+  if (match === undefined) throw new UsageError(`${flag} must be ${choices.join(' or ')}, not ${JSON.stringify(value)}`);
+  return match;
+}
+
+/** The pull request reads of an assessment, over the GitHub client. */
+function assessmentReads(repository: { readonly owner: string; readonly repo: string }, token: string, internals: CliInternals | undefined): IAssessReviewReads {
+  const client = (internals?.createAssessmentClient ?? createGitHubClient)({ token });
+  return {
+    readPullRequest: (pullNumber) => client.readPullRequestHead({ ...repository, pullNumber }),
+    listAll: (suffix, what) => client.listItems({ ...repository, suffix, what }),
+    mayWrite: (login) => client.mayWrite({ ...repository, login }),
+  };
+}
+
+/** The pass/warn/fail result (docs/merge-preview-assess-contract.md). It reads, and posts nothing. */
+async function assess(argv: readonly string[], { cwd, env }: IHandlerContext, internals: CliInternals | undefined): Promise<IOutcome> {
+  const { values } = parseOptions(argv, {
+    values: ['--sarif', '--commit', '--repo', '--pull', '--updated-findings', '--silent-findings', '--pull-request-bypass', '--source-root'],
+    required: ['--sarif', '--commit'],
+  });
+  const commit = commitValue(requiredValue(values, '--commit'), '--commit');
+  const pullNumber = positiveFlag(values, '--pull');
+  if (values.has('--repo') !== (pullNumber !== undefined)) throw new UsageError('--repo and --pull go together (give both or neither)');
+  const repository = pullNumber === undefined ? undefined : repositoryFlag(values);
+  const sourceRootUri = sourceRootFlag(values);
+  const updatedFindings = choiceFlag(values, '--updated-findings', ['as-new', 'as-unchanged']);
+  const policy = {
+    silentFindings: choiceFlag(values, '--silent-findings', ['ignore', 'assess']) ?? PROVISIONAL_REVIEW_POLICY.silentFindings,
+    pullRequestBypass: choiceFlag(values, '--pull-request-bypass', ['published-before', 'includes-later']) ?? PROVISIONAL_REVIEW_POLICY.pullRequestBypass,
+    ...(updatedFindings === undefined ? {} : { updatedFindings }),
+  };
+  const token = tokenFrom(env);
+  if (repository !== undefined && token === undefined) return errorOutcome('assess', tokenMissing());
+  let sarif: unknown;
+  try {
+    sarif = files.readJsonFile(path.resolve(cwd, requiredValue(values, '--sarif')), 'SARIF file').value;
+  } catch (err) {
+    if (err instanceof files.ArtifactError) return errorOutcome('assess', artifactFailure(err));
+    throw err;
+  }
+  let outcome;
+  try {
+    outcome = await assessReview({
+      sarif,
+      commit,
+      policy,
+      ...(sourceRootUri === undefined ? {} : { sourceRootUri }),
+      ...(pullNumber === undefined || repository === undefined || token === undefined
+        ? {} : { pullRequest: { number: pullNumber, reads: assessmentReads(repository, token, internals) } }),
+    });
+  } catch (err) {
+    return errorOutcome('assess', operationFailure(describeError(err)));
+  }
+  const { markdown, diagnostics, ...facts } = outcome;
+  return { exit: ASSESS_EXIT[outcome.status], doc: { command: 'assess', ...facts, message: markdown }, out: markdown, diagnostics };
+}
+
+// ---------------------------------------------------------------------------
 // validate and publish (and the flag-only publisher)
 // ---------------------------------------------------------------------------
 
@@ -2297,6 +2427,7 @@ const HANDLERS: Readonly<Record<CliCommand, Handler>> = {
   'add-staged-changes': addStagedChanges,
   merge,
   preview,
+  assess,
   validate,
   publish,
   'close-suggestion-prs': closeSuggestionPrs,

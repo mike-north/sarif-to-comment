@@ -1,6 +1,6 @@
 # Merge, preview and assess: proposed commands
 
-Proposal · December 26, 2026. Nothing here has been accepted by the owner. It adds three commands beside the existing ones in `src/cli.cts`. `merge` (`src/unify-sarif.cts`) and `preview` (`src/preview-sarif-review.cts`) are implemented in the CLI, and the library does not export them. `assess` is not wired in: it waits for the owner decisions below.
+Proposal · December 26, 2026. Nothing here has been accepted by the owner. It adds three commands beside the existing ones in `src/cli.cts`. `merge` (`src/unify-sarif.cts`), `preview` (`src/preview-sarif-review.cts`) and `assess` (`src/assess-review.cts`) are implemented in the CLI, and the library does not export them. The defaults of `assess` are provisional.
 
 | Command | Question it answers | Network | Writes |
 | --- | --- | --- | --- |
@@ -50,14 +50,41 @@ Exit status: 0 a review was prepared; 2 blocked, with every problem listed; 1 us
 ## `assess`
 
 ```text
-sarif-to-comment assess --sarif FILE [--repo OWNER/REPO --pull N]
+sarif-to-comment assess --sarif FILE --commit FULLSHA [--repo OWNER/REPO --pull N]
+                        [--updated-findings as-new|as-unchanged]
+                        [--silent-findings ignore|assess]
+                        [--pull-request-bypass published-before|includes-later]
+                        [--source-root ABSOLUTE_FILE_URI]
 ```
 
-`src/assess-findings.cts` (pull request 67) decides the outcome, but deliberately has no default for two policy choices: whether unchanged and suppressed findings affect the check, and whether a bypass of the whole pull request covers findings that appear later. Until the owner decides them, the command can't be written without settling them silently.
+An error fails, a warning warns, and a finding of kind `review` fails until it is acknowledged. A finding's level is its own, else its rule's default, else `warning`. The rules are those of `src/assess-findings.cts`.
 
-Without a pull request, the outcome comes from the findings alone. With one, it also reads the acknowledgments and bypasses in the pull request's comments, and needs a token. It reports the outcome and sets no status on GitHub.
+Without a pull request, the outcome comes from the document alone and needs no token. With one, it also reads the acknowledgments and bypasses in the pull request's comments, from accounts GitHub says may write to the repository. The pull request's head must be `--commit`. It prints the outcome, and posts no comment and no status.
 
-Exit status: 0 pass or warn; 2 fail; 1 usage or operational error.
+Each finding that affects the outcome is listed with a key. `/inspected KEY`, as a comment on the pull request, acknowledges a `review` finding. A key marked "until the next push" belongs to this commit only.
+
+These defaults are provisional. They were chosen to write a first draft, not by the owner:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--silent-findings` | `ignore` | unchanged findings and accepted suppressions don't affect the outcome |
+| `--pull-request-bypass` | `published-before` | a bypass of the whole pull request doesn't cover findings that appear in later pushes |
+| `--updated-findings` | none | a document with an `updated` finding is refused until the caller chooses |
+
+Nothing is cleared by a guess:
+
+- A run whose tool did not complete never gives a pass. The status is `incomplete`, unless the findings already fail.
+- A run about another commit is refused. So is a finding whose suppressions the design doesn't cover, such as one suppressed both in the source and externally. A suppression that is under review or rejected suppresses nothing (provisional), so that finding counts like any other.
+- Published comments don't record their findings yet (pull request 71 has the marker). Until they do, a reply to an inline comment and a `published-before` bypass reach nothing, so the findings stay failing. The output says so.
+- Whether a grouped fix was applied only in part is not checked. The output says so when the document has groups.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | pass, or pass with warnings |
+| 4 | fail |
+| 3 | no failure found, but a tool did not complete its analysis |
+| 2 | refused |
+| 1 | usage or operational error |
 
 ## Open questions for the owner
 
@@ -65,5 +92,5 @@ Exit status: 0 pass or warn; 2 fail; 1 usage or operational error.
 2. **One unsupported finding blocks everything.** Multiple locations, related locations, code flows and suppressions are refused today, and refusal is for the whole document. That rule was made for one tool's file; merging makes it much more likely to trigger.
 3. **Credential in GitHub Actions.** Publishing needs a personal access token. Is that acceptable for a single developer adopting this alone, or should the Actions token be supported?
 4. **A run that names no commit.** The design calls this an error. `merge` provisionally lets `--commit` fill it in, because common formatters, ESLint's included, don't record it. Is that acceptable?
-5. **Results marked `updated`.** The design has the caller choose whether they count as new or unchanged, with no default. That needs a required option on `preview`, `validate`, `publish` and `assess` alike when a file contains any. No option is proposed yet.
-6. **Exit status of `assess`.** 2 means "content refused" in the other commands. Here it would mean "the findings fail the check".
+5. **Results marked `updated`.** The design has the caller choose whether they count as new or unchanged, with no default. `assess` has `--updated-findings` for that. `preview`, `validate` and `publish` need the same option.
+6. **Exit status of `assess`.** 2 means "content refused" in every command, so "the findings fail" is provisionally 4. Is a separate status wanted?

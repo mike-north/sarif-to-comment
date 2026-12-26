@@ -20,7 +20,10 @@ const host = new FakeHttpGitHub(dir, process.env['GH_TOKEN'] || null);
 
 void main(
   { argv: process.argv.slice(2), env: process.env, stdout: process.stdout, stderr: process.stderr },
-  { createGitHubClient: (options) => createGitHubClient({ ...options, fetch: host.fetch }) },
+  {
+    createGitHubClient: (options) => createGitHubClient({ ...options, fetch: host.fetch }),
+    createAssessmentClient: (options) => createGitHubClient({ ...options, fetch: host.fetch }),
+  },
 ).then((code) => {
   process.exitCode = code;
 });
