@@ -1,0 +1,195 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "properties": {
+    "synthetic": true
+  },
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "synthetic-lint",
+          "version": "1.0.0",
+          "rules": [
+            {
+              "id": "sql-injection",
+              "helpUri": "https://example.com/synthetic/sql-injection",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "synthetic-lint/src"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/acme/storefront",
+          "revisionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "results": [
+        {
+          "ruleId": "sql-injection",
+          "message": {
+            "text": "Untrusted input reaches [query](0)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 11,
+                  "startColumn": 10,
+                  "endColumn": 20,
+                  "snippet": {
+                    "text": "query(sql)"
+                  }
+                }
+              }
+            }
+          ],
+          "relatedLocations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/db.ts"
+                },
+                "region": {
+                  "startLine": 1,
+                  "startColumn": 17,
+                  "endColumn": 22,
+                  "snippet": {
+                    "text": "query"
+                  }
+                }
+              },
+              "id": 0,
+              "message": {
+                "text": "Runs raw SQL"
+              }
+            }
+          ],
+          "codeFlows": [
+            {
+              "threadFlows": [
+                {
+                  "locations": [
+                    {
+                      "location": {
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "src/orders.ts"
+                          },
+                          "region": {
+                            "startLine": 9,
+                            "startColumn": 27,
+                            "endColumn": 37,
+                            "snippet": {
+                              "text": "id: string"
+                            }
+                          }
+                        },
+                        "message": {
+                          "text": "Input arrives"
+                        }
+                      },
+                      "importance": "essential",
+                      "kinds": [
+                        "source"
+                      ]
+                    },
+                    {
+                      "location": {
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "src/orders.ts"
+                          },
+                          "region": {
+                            "startLine": 10,
+                            "startColumn": 3,
+                            "endColumn": 12,
+                            "snippet": {
+                              "text": "const sql"
+                            }
+                          }
+                        },
+                        "message": {
+                          "text": "Input is concatenated"
+                        }
+                      },
+                      "importance": "unimportant",
+                      "kinds": [
+                        "taint"
+                      ]
+                    },
+                    {
+                      "location": {
+                        "physicalLocation": {
+                          "artifactLocation": {
+                            "uri": "src/orders.ts"
+                          },
+                          "region": {
+                            "startLine": 11,
+                            "startColumn": 10,
+                            "endColumn": 20,
+                            "snippet": {
+                              "text": "query(sql)"
+                            }
+                          }
+                        },
+                        "message": {
+                          "text": "SQL runs"
+                        }
+                      },
+                      "importance": "important",
+                      "kinds": [
+                        "sink"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "stacks": [
+            {
+              "message": {
+                "text": "Call stack"
+              },
+              "frames": [
+                {
+                  "location": {
+                    "physicalLocation": {
+                      "artifactLocation": {
+                        "uri": "src/orders.ts"
+                      },
+                      "region": {
+                        "startLine": 11,
+                        "startColumn": 10,
+                        "endColumn": 20,
+                        "snippet": {
+                          "text": "query(sql)"
+                        }
+                      }
+                    },
+                    "logicalLocations": [
+                      {
+                        "fullyQualifiedName": "findOrder"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
