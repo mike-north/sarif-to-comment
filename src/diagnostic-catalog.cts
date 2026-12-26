@@ -282,6 +282,11 @@ export const DIAGNOSTIC_CATALOG = {
     title: 'The tool reports that its analysis did not complete',
     remedies: ['Rerun the analysis until it completes, or remove the run.'],
   },
+  'tool-run-incomplete': {
+    severity: 'warning',
+    title: 'A merged tool did not complete, so the review is incomplete',
+    remedies: ['Rerun the tool until it completes, then merge and publish again.'],
+  },
   'tool-reported-errors': {
     severity: 'warning',
     title: 'The tool reported errors during a successful invocation',

@@ -225,6 +225,10 @@
  *   or value blocks. Other properties are retained in evidence as
  *   uninterpreted metadata. Artifacts with contents and no proposed
  *   operation are context, reported as warnings.
+ * - A run whose invocation failed blocks the whole review, except in a
+ *   document merged from several tools (one whose log records
+ *   `properties.sarifToComment.composition`): that review is prepared, and
+ *   its body begins by naming each tool that failed or reported trouble.
  * - Whole-file proposals (docs/file-operation-publication-contract.md): one
  *   `create` or `delete` per result, naming an artifact of its run, relative
  *   to the reviewed commit. A creation is UTF-8 text (mode 100644 or 100755)
@@ -368,6 +372,8 @@ import { renderFileDeletion } from './presentation/file-deletion.cjs';
 import { renderFinding, renderFindingSection } from './presentation/finding.cjs';
 import type { QuotedSource } from './presentation/finding.cjs';
 import type { GroupLabel } from './presentation/group-label.cjs';
+import { renderIncompleteNotice } from './presentation/incomplete-notice.cjs';
+import type { IAnalysisGap } from './presentation/incomplete-notice.cjs';
 import { renderLifecycleNote } from './presentation/lifecycle-note.cjs';
 import { manualEditBlock, manualEditDetails, manualEditLocation, renderManualEdit } from './presentation/manual-edit.cjs';
 import type { IManualEdit, IManualReplacement } from './presentation/manual-edit.cjs';
@@ -575,6 +581,7 @@ interface ISarifRunView extends ISarifRun {
 interface ISarifLogView {
   readonly runs: readonly ISarifRunView[] | null;
   readonly inlineExternalProperties?: readonly unknown[];
+  readonly properties?: SarifPropertyBag;
 }
 
 // ---------------------------------------------------------------------------
@@ -1022,7 +1029,8 @@ export function isCompanionIndexSection(section: ReviewBodySection): section is 
 export interface IPreparedSuggestions {
   readonly companions: readonly IPreparedCompanion[];
   /**
-   * The review body's sections in order: the companion index first, then
+   * The review body's sections in order: a merged review's
+   * incomplete-review notice when it needs one, the companion index, then
    * literal text, or the proposal of a companion whose section is rendered
    * once its pull request exists.
    */
@@ -1094,6 +1102,15 @@ interface IPreparationState {
   readonly sourceRoot: ParsedReference | null;
   /** Renders prepared findings and proposals, with the caller's presentation callbacks. */
   readonly renderer: ReviewRenderer;
+  /** Who contributed to a document merged from several tools; undefined for any other document. */
+  readonly composition: IComposition | undefined;
+  /** The gaps a merged document's runs and composition report, in the order found. */
+  readonly gaps: IAnalysisGap[];
+}
+
+/** What became of each contributor to a merged document (`properties.sarifToComment.composition` of the log). */
+interface IComposition {
+  readonly contributors: readonly { readonly name: string; readonly status: 'reported' | 'caveated' | 'missing' }[];
 }
 
 /** One entry of proposedFileChanges: its operation name and every field as written. */
@@ -1438,6 +1455,8 @@ async function prepareReview(input: unknown, internals: IPrepareReviewInternals 
     fileExists: existenceCheck(input.fileExists === undefined ? undefined : cachedReader(input.fileExists), cachedSource),
     sourceRoot: context.sourceRootUri === undefined ? null : parseBaseUri(context.sourceRootUri),
     renderer: new ReviewRenderer(context, options.presentation ?? {}),
+    composition: readComposition(sarif.properties, report),
+    gaps: [],
   };
 
   if (Array.isArray(sarif.inlineExternalProperties) && sarif.inlineExternalProperties.length > 0) {
@@ -1455,6 +1474,7 @@ async function prepareReview(input: unknown, internals: IPrepareReviewInternals 
       if (item) items.push(item);
     }
   }
+  reportUnexplainedGaps(state);
   if (report.errors.length > 0) return blocked(report);
 
   // Every proposal is a delivery unit routed by the policy
@@ -1718,16 +1738,27 @@ function analyzeRun(run: ISarifRunView, runIndex: number, state: IPreparationSta
       + 'so its line and column coordinates cannot be read faithfully.'];
   }
   for (const [index, invocation] of (run.invocations || []).entries()) {
-    const notes = [...(invocation.toolExecutionNotifications || []), ...(invocation.toolConfigurationNotifications || [])]
-      .filter((n) => n.level === 'error').map(notificationText);
+    const notifications = [...(invocation.toolExecutionNotifications || []), ...(invocation.toolConfigurationNotifications || [])];
+    const notes = notifications.filter((n) => n.level === 'error').map(notificationText);
     const quoted = notes.length === 0 ? '' : ` Error notifications: ${notes.map((n) => JSON.stringify(n)).join('; ')}.`;
     // `executionSuccessful` is required by the SARIF 2.1.0 schema
     // (vendor/sarif-schema-2.1.0.json, invocation.required), and the document
     // has already been validated against it, so it is always a boolean here
     // and this is equivalent to the literal `=== false` comparison.
+    if (state.composition !== undefined) {
+      // SARIF 3.58.6: a notification without a level is a warning.
+      const reasons = notifications.filter((n) => n.level === undefined || n.level === 'warning' || n.level === 'error').map(notificationText);
+      if (!invocation.executionSuccessful) state.gaps.push({ tool: driver.name, kind: 'failed', reasons });
+      else if (reasons.length > 0) state.gaps.push({ tool: driver.name, kind: 'caveated', reasons });
+    }
     if (!invocation.executionSuccessful) {
-      state.report.error('tool-invocation-failed', `${pointer}/invocations/${String(index)}`,
-        `The tool reports that this analysis did not complete successfully, so its results may be partial.${quoted}`);
+      if (state.composition === undefined) {
+        state.report.error('tool-invocation-failed', `${pointer}/invocations/${String(index)}`,
+          `The tool reports that this analysis did not complete successfully, so its results may be partial.${quoted}`);
+      } else {
+        state.report.warn('tool-run-incomplete', `${pointer}/invocations/${String(index)}`,
+          `${driver.name} did not complete its analysis. The review presents what the merged tools found, and says that it is incomplete.${quoted}`);
+      }
     } else if (notes.length > 0) {
       state.report.warn('tool-reported-errors', `${pointer}/invocations/${String(index)}`,
         `The tool reported errors during a successful invocation.${quoted}`);
@@ -1775,6 +1806,60 @@ function analyzeRun(run: ISarifRunView, runIndex: number, state: IPreparationSta
     }
   }
   return info;
+}
+
+/**
+ * The composition a merged document records in its log's
+ * `properties.sarifToComment.composition`, or undefined when it records none.
+ * It decides whether a failed tool blocks the review, so a malformed or
+ * self-contradicting one is refused, never read as an ordinary document.
+ */
+function readComposition(properties: SarifPropertyBag | undefined, report: Report): IComposition | undefined {
+  const owned = properties?.[OWNED_NAMESPACE];
+  if (!isPlainObject(owned) || owned['composition'] === undefined) return undefined;
+  const composition = owned['composition'];
+  const contributors: IComposition['contributors'][number][] = [];
+  const listed: unknown = isPlainObject(composition) ? composition['contributors'] : undefined;
+  let valid = Array.isArray(listed) && listed.length > 0;
+  for (const entry of Array.isArray(listed) ? listed : []) {
+    const contributor: unknown = entry;
+    const name = isPlainObject(contributor) ? contributor['name'] : undefined;
+    const status = isPlainObject(contributor) ? contributor['status'] : undefined;
+    if (typeof name === 'string' && name.trim() !== '' && (status === 'reported' || status === 'caveated' || status === 'missing')) {
+      contributors.push({ name, status });
+    } else {
+      valid = false;
+    }
+  }
+  const completeness = contributors.some(({ status }) => status === 'missing') ? 'incomplete'
+    : contributors.some(({ status }) => status === 'caveated') ? 'caveated' : 'complete';
+  if (!valid || !isPlainObject(composition) || composition['completeness'] !== completeness) {
+    report.error('owned-property-invalid', '/properties',
+      `properties.${OWNED_NAMESPACE}.composition must list each contributor's name and status (reported, caveated or missing), `
+      + 'and a completeness that agrees with them: incomplete when one is missing, else caveated when one is, else complete.');
+  }
+  return { contributors };
+}
+
+/**
+ * Adds the gaps a merged document's composition states and none of its runs
+ * explains, so the review never omits one: a missing contributor without a
+ * failed run of its name, and caveated contributors when no run reports
+ * trouble. (A contributor's name is the check's, which need not be a tool's.)
+ */
+function reportUnexplainedGaps(state: IPreparationState): void {
+  const contributors = state.composition?.contributors ?? [];
+  const runsExplain = state.gaps.length > 0;
+  const failed = new Set(state.gaps.filter(({ kind }) => kind === 'failed').map(({ tool }) => tool));
+  for (const { name, status } of contributors) {
+    if (status === 'missing' && !failed.has(name)) {
+      state.gaps.push({ tool: name, kind: 'failed', reasons: [] });
+      state.report.warn('tool-run-incomplete', '/properties',
+        `${name} was expected to contribute, and the merged document holds nothing from it. The review says that it is incomplete.`);
+    } else if (status === 'caveated' && !runsExplain) {
+      state.gaps.push({ tool: name, kind: 'caveated', reasons: [] });
+    }
+  }
 }
 
 /** Literal text of a notification message for a diagnostic. */
@@ -4094,7 +4179,12 @@ function renderDelivery(
   const indexText = indexWith(renderer);
   const indexUnits: IComposedUnit[] = indexText === undefined ? []
     : [{ what: 'the companion index', text: indexText, expected: {}, items: [], compose: (r) => indexWith(r) ?? '' }];
-  const sectionUnits = [...indexUnits, ...sections.map((section, i): IComposedUnit => ({
+  // A merged review's notice of what it lacks comes before everything else
+  // (docs/review-presentation-contract.md §5.1). Like the index, it is not one
+  // of the body's general sections, and no callback can replace it.
+  const notice = state.gaps.length === 0 ? [] : [renderIncompleteNotice(state.gaps)];
+  const noticeUnits = notice.map((text): IComposedUnit => ({ what: 'the incomplete-review notice', text, expected: {}, items: [], compose: () => text }));
+  const sectionUnits = [...noticeUnits, ...indexUnits, ...sections.map((section, i): IComposedUnit => ({
     what: `body section ${String(i + 1)}`,
     // Sections are read only to locate the culprit when the body fails.
     get text(): string { return partText(itemAt(parts, i)); },
@@ -4104,7 +4194,7 @@ function renderDelivery(
   }))];
   const composedBody = (r: ReviewRenderer): string => {
     const index = indexWith(r);
-    return [...(index === undefined ? [] : [index]), ...sections.map((section) => sectionWith(section, r))].join(SEPARATOR);
+    return [...notice, ...(index === undefined ? [] : [index]), ...sections.map((section) => sectionWith(section, r))].join(SEPARATOR);
   };
   const composedFor = (body: string, descriptions: readonly IComposedUnit[]): IComposedUnit[] => [
     ...commentItems.map((entry, i) => commentUnit(entry, itemAt(comments, i).body, i)),
@@ -4113,7 +4203,7 @@ function renderDelivery(
   ];
 
   if (target === undefined) {
-    const body = [...(indexText === undefined ? [] : [indexText]), ...parts.map((part) => {
+    const body = [...notice, ...(indexText === undefined ? [] : [indexText]), ...parts.map((part) => {
       if (typeof part !== 'string') throw new Error('Internal error: a companion reference without a companion.');
       return part;
     })].join(SEPARATOR);
@@ -4143,11 +4233,11 @@ function renderDelivery(
     };
   });
   const suggestions: IPreparedSuggestions = {
-    companions: prepared, sections: indexSection === undefined ? parts : [indexSection, ...parts], lifecycleNote,
+    companions: prepared, sections: [...notice, ...(indexSection === undefined ? [] : [indexSection]), ...parts], lifecycleNote,
   };
   // The body as renderReviewBody composes it with the placeholder numbers,
   // from the pieces already presented, so each callback runs once here.
-  const body = [...(indexText === undefined ? [] : [indexText]), ...parts.map((part) => partText(part))].join(SEPARATOR);
+  const body = [...notice, ...(indexText === undefined ? [] : [indexText]), ...parts.map((part) => partText(part))].join(SEPARATOR);
   return {
     review: { commitId: context.reviewedCommit, body, comments },
     evidence,
