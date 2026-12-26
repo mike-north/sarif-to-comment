@@ -41,8 +41,6 @@ import type { IInspectionFinding } from './sarif-inspection.cjs';
 
 /** The reads an assessment of a pull request makes. */
 export interface IAssessReviewReads extends IPullRequestStateReads {
-  /** The login of the pull request's author; null when the account no longer exists. */
-  readonly readAuthor: (pullNumber: number) => Promise<string | null>;
   /** Whether an account may write to the repository. */
   readonly mayWrite: (login: string) => Promise<boolean>;
 }
@@ -251,11 +249,10 @@ async function pullRequestFacts({ pullRequest, commit }: IAssessReviewInput): Pr
 }> {
   if (pullRequest === undefined) return { comments: [], author: null, trusted: new Set() };
   const { number, reads } = pullRequest;
-  const { headCommit, comments } = await readPullRequestState(number, reads);
+  const { headCommit, author, comments } = await readPullRequestState(number, reads);
   if (headCommit !== commit) {
     throw new Error(`Pull request #${String(number)} is at ${headCommit}, but the document is about ${commit}. Analyze the current head and assess that.`);
   }
-  const author = await reads.readAuthor(number);
   // Only an account whose comment could be a command is looked up.
   const { acknowledge, appliedByHand, bypass } = PROVISIONAL_POLICY.commands;
   const commenters = new Set(comments.flatMap((comment) =>

@@ -868,7 +868,7 @@ export interface IListItemsRequest {
 
 /** Whose pull request it is, and the commit it is at now. */
 export interface IPullRequestHead {
-  readonly commit: string;
+  readonly headCommit: string;
   /** Null when the author's account no longer exists. */
   readonly author: string | null;
 }
@@ -3034,9 +3034,9 @@ export function createGitHubClient(options: ICreateGitHubClientOptions): IGitHub
     const { body: pull } = await restGet(`${API_ORIGIN}${repoPath(owner, repo)}/pulls/${String(pullNumber)}`, 'pull request read');
     const what = `pull request ${String(pullNumber)} answer`;
     if (optionalMember(pull, 'number') !== pullNumber) throw new GitHubError('malformed-response', `The ${what} names another pull request.`);
-    const commit = hostString(optionalMember(pull, 'head', 'sha'), `${what}'s head commit`);
+    const headCommit = hostString(optionalMember(pull, 'head', 'sha'), `${what}'s head commit`);
     const user = optionalMember(pull, 'user');
-    return { commit, author: user === null ? null : hostString(optionalMember(user, 'login'), `${what}'s author`) };
+    return { headCommit, author: user === null ? null : hostString(optionalMember(user, 'login'), `${what}'s author`) };
   }
 
   /** @see https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user */

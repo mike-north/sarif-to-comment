@@ -2031,8 +2031,7 @@ function choiceFlag<T extends string>(values: ReadonlyMap<string, string>, flag:
 function assessmentReads(repository: { readonly owner: string; readonly repo: string }, token: string, internals: CliInternals | undefined): IAssessReviewReads {
   const client = (internals?.createAssessmentClient ?? createGitHubClient)({ token });
   return {
-    readHeadCommit: async (pullNumber) => (await client.readPullRequestHead({ ...repository, pullNumber })).commit,
-    readAuthor: async (pullNumber) => (await client.readPullRequestHead({ ...repository, pullNumber })).author,
+    readPullRequest: (pullNumber) => client.readPullRequestHead({ ...repository, pullNumber }),
     listAll: (suffix, what) => client.listItems({ ...repository, suffix, what }),
     mayWrite: (login) => client.mayWrite({ ...repository, login }),
   };
