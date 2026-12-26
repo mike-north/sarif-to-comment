@@ -17,6 +17,9 @@
  *   inspect             read-only view of a SARIF file   inspectSarif
  *   add-staged-changes  add staged Git changes to a copy addStagedChangesToSarif
  *   validate            readiness, without publishing    validateSarifReview
+ *   merge               several tools' SARIF as one     unifySarif (private)
+ *   preview             the planned review, from a      previewSarifReview (private)
+ *                       local checkout
  *   publish             create the GitHub review         publishSarifReview
  *                       (a draft; --submit: submitted;
  *                       --delivery, --edits, --grouped-edits,
@@ -86,6 +89,9 @@ import { LABEL_RULE, isLabelName } from './suggestion-pr-convention.cjs';
 import type { IInspectSarifOptions } from './sarif-inspection.cjs';
 import { addStagedChangesToSarifWithUntypedInput } from './staged-changes.cjs';
 import type { IStagedChangesReceipt } from './staged-changes.cjs';
+import { previewSarifReview } from './preview-sarif-review.cjs';
+import { unifySarif } from './unify-sarif.cjs';
+import type { Completeness, IUnifySource } from './unify-sarif.cjs';
 import { validateSarifReviewReported } from './validate-sarif-review.cjs';
 import { createDiagnostic, orderDiagnostics } from './diagnostics.cjs';
 import type { IDiagnostic } from './diagnostics.cjs';
@@ -106,13 +112,15 @@ type CliCommand =
   | 'ungroup-fixes'
   | 'inspect'
   | 'add-staged-changes'
+  | 'merge'
+  | 'preview'
   | 'validate'
   | 'publish'
   | 'close-suggestion-prs';
 
 /** The commands, in workflow order. */
 const COMMANDS: readonly CliCommand[] = [
-  'init', 'add-comment', 'remove-comment', 'group-fixes', 'ungroup-fixes', 'inspect', 'add-staged-changes', 'validate', 'publish', 'close-suggestion-prs',
+  'init', 'add-comment', 'remove-comment', 'group-fixes', 'ungroup-fixes', 'inspect', 'add-staged-changes', 'merge', 'preview', 'validate', 'publish', 'close-suggestion-prs',
 ];
 
 /**
@@ -153,6 +161,9 @@ const PUBLISH_EXIT: Readonly<{ published: 0; blocked: 2; uncertain: 3; rejected:
   uncertain: 3,
   rejected: 1,
 });
+
+/** Exit statuses for merging (docs/merge-preview-assess-contract.md): an incomplete composite is written, but is not a success. */
+const MERGE_EXIT: Readonly<Record<Completeness, number>> = Object.freeze({ complete: 0, caveated: 0, incomplete: 3 });
 
 const COMMIT_FLAG_PATTERN = /^[0-9a-f]{40}$/;
 const REPO_FLAG_PATTERN = /^([^/\s]+)\/([^/\s]+)$/;
@@ -264,6 +275,9 @@ Usage:
   sarif-to-comment inspect --sarif FILE [options]
   sarif-to-comment add-staged-changes --sarif IN --output OUT --worktree DIR
                    --repo OWNER/REPO --commit FULLSHA [options]
+  sarif-to-comment merge --source NAME=FILE [...] --output FILE [options]
+  sarif-to-comment preview --sarif FILE --repo OWNER/REPO --pull N
+                   --commit FULLSHA --base REF --worktree DIR [options]
   sarif-to-comment validate --sarif FILE --repo OWNER/REPO --pull N
                    --commit FULLSHA [options]
   sarif-to-comment publish --sarif FILE --repo OWNER/REPO --pull N
@@ -289,6 +303,8 @@ Commands:
   inspect              Show the findings, locations and fixes in a SARIF file.
   add-staged-changes   Add proposed changes from the Git index to a SARIF
                        document.
+  merge                Merge the SARIF of several tools into one document.
+  preview              Show the planned review, using only a local checkout.
   validate             Check, without publishing, that a SARIF file can be
                        published.
   publish              Publish a SARIF file as one GitHub pull request review
@@ -312,7 +328,8 @@ Exit status:
      requests it may not close, or its --label does not mark suggestion
      pull requests
   3  uncertain: delivery could not be confirmed; retry with the same --state;
-     cleanup incomplete (safe to run again)
+     cleanup incomplete (safe to run again); merged, but a source produced
+     nothing usable
   1  usage error, unreadable file, refused request, incomplete validation,
      cleanup candidates over the limit, or operational failure
 `,
@@ -545,6 +562,63 @@ it runs, the command owns OUT through a marker file
 
 Exit status: 0 written; 2 invalid SARIF or a staged change that cannot be
 represented faithfully (nothing written); 1 usage error or operational failure.
+`,
+  merge: md`sarif-to-comment merge — merge the SARIF of several tools into one document
+
+Usage:
+  sarif-to-comment merge --source NAME=FILE [--source NAME=FILE]...
+                         --output FILE [--repo OWNER/REPO --commit FULLSHA]
+                         [--format human|json|toon]
+
+Name every source you expect. One whose file is missing or unusable does not
+stop the others: the document is still written, and records the gap.
+
+Options:
+  --source NAME=FILE             A tool's SARIF file and a stable name for what
+                                 it analyzed, such as eslint-app. A run without
+                                 an automationDetails.id gets "NAME/". Repeat
+                                 it for each source.
+  --output FILE                  New SARIF file; an existing file is refused.
+  --repo OWNER/REPO              Bind the document to this repository ...
+  --commit FULLSHA               ... at this full 40-character reviewed commit. A
+                                 run that names another commit is refused; one
+                                 that names none takes this one. Give both or
+                                 neither.
+${FORMAT_OPTION}
+Exit status:
+  0  merged; every source reported
+  2  refused, nothing written: for example two runs are the same analysis, or
+     the runs are about different commits; every problem is listed
+  3  merged and written, but a source produced nothing usable
+  1  usage error or the file could not be created
+`,
+  preview: md`sarif-to-comment preview — show the planned review from a local checkout
+
+Usage:
+  sarif-to-comment preview --sarif FILE --repo OWNER/REPO --pull N
+                           --commit FULLSHA --base REF --worktree DIR
+                           [--source-root ABSOLUTE_FILE_URI]
+                           [--ignore-approval-hold]
+                           [--format human|json|toon]
+
+Prints the review body and every inline comment as Markdown, prepared by the
+same code as publish. It reads only committed files in the checkout: it needs no
+token, contacts nothing and writes nothing. It uses the default delivery policy.
+Whether GitHub would accept the review is what validate checks.
+
+Options:
+  --sarif FILE                   SARIF 2.1.0 JSON file to preview.
+${REVIEW_TARGET_OPTIONS}  --base REF                     The pull request's base, as a commit or ref in
+                                 the checkout. The diff starts where the
+                                 reviewed commit branched off from it.
+  --worktree DIR                 A directory in the checkout.
+  --source-root ABSOLUTE_FILE_URI
+                                 Repository root in the SARIF producer's file
+                                 system (file:///.../ ending in "/").
+  --ignore-approval-hold         Preview despite an approval hold.
+${FORMAT_OPTION}
+Exit status: 0 shown; 2 blocked, so there is no review to show, with every
+problem listed; 1 usage error, unreadable file or operational failure.
 `,
   validate: md`sarif-to-comment validate — check that a SARIF file can be published
 
@@ -1761,6 +1835,122 @@ async function addStagedChanges(argv: readonly string[], { cwd }: IHandlerContex
 }
 
 // ---------------------------------------------------------------------------
+// merge
+// ---------------------------------------------------------------------------
+
+/** One `--source NAME=FILE`, read; a file that cannot be read is a source that produced nothing. */
+function mergeSource(given: string, cwd: string): IUnifySource {
+  const separator = given.indexOf('=');
+  const name = given.slice(0, Math.max(0, separator)).trim();
+  const file = given.slice(separator + 1);
+  if (name === '' || file === '') throw new UsageError(`--source must be NAME=FILE, not ${JSON.stringify(given)}`);
+  const automationId = `${name}/`;
+  const resolved = path.resolve(cwd, file);
+  try {
+    return { name, automationId, sarif: files.readJsonFile(resolved, 'SARIF file').value };
+  } catch (err) {
+    // The document records this text, so it names the file as given, not this machine's directories.
+    if (err instanceof files.ArtifactError) return { name, automationId, failure: err.message.split(resolved).join(file) };
+    throw err;
+  }
+}
+
+/** Merging (docs/merge-preview-assess-contract.md): the composite is written whenever there is one, complete or not. */
+function merge(argv: readonly string[], { cwd }: IHandlerContext): IOutcome {
+  const { values, lists } = parseOptions(argv, {
+    values: ['--output', '--repo', '--commit'],
+    repeatable: ['--source'],
+    required: ['--source', '--output'],
+  });
+  const source = optionalSource(values);
+  const output = path.resolve(cwd, requiredValue(values, '--output'));
+  const sources = (lists.get('--source') ?? []).map((given) => mergeSource(given, cwd));
+  let outcome;
+  try {
+    outcome = unifySarif(sources, source === undefined ? {} : { source });
+  } catch (err) {
+    // The names are the only input it refuses this way: the rest is parsed JSON.
+    if (err instanceof TypeError) throw new UsageError(err.message);
+    throw err;
+  }
+  const notWritten = { output: { path: output, written: false } };
+  if (outcome.status === 'blocked') {
+    return {
+      exit: EXIT.refused,
+      doc: { command: 'merge', status: 'blocked', ...notWritten, message: outcome.markdown },
+      out: `${output} was not written.\n`,
+      diagnostics: outcome.diagnostics,
+    };
+  }
+  try {
+    files.createExclusive(output, serialize(outcome.sarif));
+  } catch (err) {
+    if (err instanceof files.ArtifactError) return errorOutcome('merge', artifactFailure(err), notWritten, [`${output} was not written.`]);
+    throw err;
+  }
+  return {
+    exit: MERGE_EXIT[outcome.completeness],
+    doc: {
+      command: 'merge',
+      status: outcome.completeness,
+      output: { path: output, written: true },
+      contributors: outcome.contributors,
+      message: outcome.markdown,
+    },
+    out: `${[`Wrote ${output}.`, ...outcome.contributors.map(({ name, status }) => `  ${name}: ${status}`)].join('\n')}\n`,
+    diagnostics: outcome.diagnostics,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// preview
+// ---------------------------------------------------------------------------
+
+/** The planned review from a local checkout (docs/merge-preview-assess-contract.md). */
+async function preview(argv: readonly string[], { cwd }: IHandlerContext): Promise<IOutcome> {
+  const { values, flags } = parseOptions(argv, {
+    values: ['--sarif', '--repo', '--pull', '--commit', '--base', '--worktree', '--source-root'],
+    booleans: ['--ignore-approval-hold'],
+    required: ['--sarif', '--repo', '--pull', '--commit', '--base', '--worktree'],
+  });
+  const destination = { ...repositoryFlag(values), pullNumber: positiveValue(requiredValue(values, '--pull'), '--pull') };
+  const reviewedCommit = commitValue(requiredValue(values, '--commit'), '--commit');
+  const sourceRootUri = sourceRootFlag(values);
+  let sarif: unknown;
+  try {
+    sarif = files.readJsonFile(path.resolve(cwd, requiredValue(values, '--sarif')), 'SARIF file').value;
+  } catch (err) {
+    if (err instanceof files.ArtifactError) return errorOutcome('preview', artifactFailure(err));
+    throw err;
+  }
+  let outcome;
+  try {
+    outcome = await previewSarifReview({
+      sarif,
+      destination,
+      reviewedCommit,
+      base: requiredValue(values, '--base'),
+      worktree: path.resolve(cwd, requiredValue(values, '--worktree')),
+      ignoreApprovalHold: flags.has('--ignore-approval-hold'),
+      ...(sourceRootUri === undefined ? {} : { sourceRootUri }),
+    });
+  } catch (err) {
+    return errorOutcome('preview', operationFailure(describeError(err)));
+  }
+  return {
+    exit: outcome.status === 'ready' ? EXIT.ok : EXIT.refused,
+    doc: {
+      command: 'preview',
+      status: outcome.status,
+      ...(outcome.status === 'ready' ? { review: outcome.review } : {}),
+      message: outcome.markdown,
+    },
+    out: outcome.markdown,
+    diagnostics: outcome.diagnostics,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // validate and publish (and the flag-only publisher)
 // ---------------------------------------------------------------------------
 
@@ -2105,6 +2295,8 @@ const HANDLERS: Readonly<Record<CliCommand, Handler>> = {
   'ungroup-fixes': ungroupFixes,
   inspect,
   'add-staged-changes': addStagedChanges,
+  merge,
+  preview,
   validate,
   publish,
   'close-suggestion-prs': closeSuggestionPrs,

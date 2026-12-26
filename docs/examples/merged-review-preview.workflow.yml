@@ -2,7 +2,7 @@
 #
 # GitHub runs workflows only from .github/workflows/ in a repository, so this
 # copy under docs/examples/ never runs. It also uses `merge` and `preview`,
-# which are proposed and not in any release yet
+# which are not in any release yet
 # (docs/merge-preview-assess-contract.md). Read
 # docs/examples/merged-review-preview.md before copying it.
 #
@@ -55,28 +55,12 @@ jobs:
       - name: Run ESLint
         env:
           DIRECTORY: ${{ matrix.directory }}
+          SLICE: ${{ matrix.slice }}
         run: >-
           npx --no-install eslint "$DIRECTORY"
           --format @microsoft/eslint-formatter-sarif
-          --output-file raw.sarif
+          --output-file "eslint-$SLICE.sarif"
           || [ $? -eq 1 ]
-
-      # The merge needs to know which commit each run is about, and a stable
-      # name that tells the two ESLint runs apart. ESLint's formatter records
-      # neither, so the producing job does.
-      - name: Record the reviewed commit and the slice
-        env:
-          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
-          REVIEWED_COMMIT: ${{ github.event.pull_request.head.sha }}
-          SLICE: ${{ matrix.slice }}
-        run: |
-          jq '.runs[] |= (
-                .automationDetails.id = env.SLICE + "/"
-                | .versionControlProvenance = [{
-                    repositoryUri: env.REPOSITORY_URL,
-                    revisionId: env.REVIEWED_COMMIT
-                  }]
-              )' raw.sarif > "eslint-$SLICE.sarif"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -111,13 +95,18 @@ jobs:
           merge-multiple: true
 
       # Writes merged.sarif from whatever arrived, then fails if a slice is
-      # missing, so a partial review never looks complete.
+      # missing, so a partial review never looks complete. ESLint's formatter
+      # doesn't record the commit it analyzed: --commit supplies it, which is
+      # right only because the analyze job checked out that same commit.
       - name: Merge the SARIF files
+        env:
+          REVIEWED_COMMIT: ${{ github.event.pull_request.head.sha }}
         run: >-
           npx --yes sarif-to-comment@0.4.0 merge
-          --sarif sarif/*.sarif
-          --expect ESLint:app/
-          --expect ESLint:tests/
+          --source eslint-app=sarif/eslint-app.sarif
+          --source eslint-tests=sarif/eslint-tests.sarif
+          --repo "$GITHUB_REPOSITORY"
+          --commit "$REVIEWED_COMMIT"
           --output merged.sarif
 
       # The analyze job's checkout was at GITHUB_WORKSPACE, so that is the

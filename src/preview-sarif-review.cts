@@ -1,8 +1,8 @@
 /**
  * previewSarifReview: the planned review as Markdown, prepared from a local
  * checkout. Proposed contract: docs/merge-preview-assess-contract.md. Private
- * until that contract is accepted: neither the package entry nor the CLI
- * exports it yet.
+ * until that contract is accepted: the CLI's `preview` uses it, and the
+ * package entry does not export it.
  *
  * The publisher's own preparation (src/prepare-review.cts) decides what the
  * review says and where each comment goes. This module only supplies, from Git
@@ -30,7 +30,7 @@ import type { IGitRepository, ITreeEntry } from './staged-git.cjs';
 /** Input to {@link previewSarifReview}. */
 export interface IPreviewSarifReviewInput {
   /** The SARIF 2.1.0 log as a parsed JSON object. */
-  readonly sarif: Readonly<Record<string, unknown>>;
+  readonly sarif: unknown;
   /** The pull request the review is planned for; it is named in the review, never contacted. */
   readonly destination: { readonly owner: string; readonly repo: string; readonly pullNumber: number };
   /** Full 40-character commit SHA the review is about; it must exist in the local repository. */

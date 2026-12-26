@@ -1,12 +1,12 @@
 # Example: preview one review merged from several analyzer runs
 
-[`merged-review-preview.workflow.yml`](merged-review-preview.workflow.yml) is an **example** GitHub Actions workflow. It has not been run on GitHub, and it can't run yet: it uses the `merge` and `preview` commands proposed in the [contract](../merge-preview-assess-contract.md), and pins `sarif-to-comment@0.4.0` as a placeholder for the first release that has them.
+[`merged-review-preview.workflow.yml`](merged-review-preview.workflow.yml) is an **example** GitHub Actions workflow. It has not been run on GitHub, and it can't run yet: it uses the unreleased `merge` and `preview` commands ([proposed contract](../merge-preview-assess-contract.md)), and pins `sarif-to-comment@0.4.0` as a placeholder for the first release that has them.
 
 ## What it does
 
-1. **Analyze.** One job per slice of the code runs ESLint and uploads a SARIF file. The slice's name goes into `automationDetails.id`, and the reviewed commit into `versionControlProvenance`.
-2. **Merge.** `merge` joins the files. If a slice is missing it still writes what it has, then exits 3, so the run is red.
-3. **Preview.** `preview` prepares the review from the local checkout and writes it to the run's summary page.
+1. **Analyze.** One job per slice of the code runs ESLint and uploads a SARIF file.
+2. **Merge.** `merge` joins the files and gives each run its source's name as `automationDetails.id`. ESLint's formatter doesn't record the commit, so `--commit` supplies it. If a slice is missing it still writes what it has, then exits 3, so the run is red.
+3. **Preview.** `preview` prepares the review from the local checkout and writes it to the run's summary page. After an incomplete merge it currently reports the review as blocked instead ([open question 1](../merge-preview-assess-contract.md#open-questions-for-the-owner)).
 
 Nothing is posted to the pull request.
 
@@ -15,7 +15,6 @@ Nothing is posted to the pull request.
 - **Reviewed commit.** Both jobs check out `pull_request.head.sha`. On `pull_request`, the default checkout is GitHub's test merge commit, whose line numbers can differ.
 - **Forks.** The workflow uses no secret and only `contents: read`, so it behaves the same for a fork's pull request.
 - **Untrusted code.** The analyze job runs the pull request's code: its dependencies and its ESLint configuration. Never add a secret to that job. The preview job only reads the pull request's Git objects.
-- **Category names end in "/".** GitHub code scanning reads the part of `automationDetails.id` before the last slash as the category. Without a slash there is no category, and the two ESLint runs would collide if the merged file were also uploaded there.
 
 ## Posting the review
 
