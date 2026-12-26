@@ -1,0 +1,380 @@
+{
+  "description": "SYNTHETIC. The review each SARIF file should produce under the SARIF review design. `inline`: one comment at that line. `body`: text the review body shows for that result. `sites`: every location of one finding. `updatedPolicy`: the outcome for the updated result under each caller choice. `silent`: not shown. `check`: the status check before any acknowledgment or bypass. `open`: the design does not settle it, so nothing asserts it. `routing`: the case needs findings routed by baseline state and suppressions, with this option. `blockedToday`: a diagnostic that refuses the document today.",
+  "cases": [
+    {
+      "name": "multi-location",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "One duplicated-code problem with two sites, both in the diff. It stays one finding, and the reader can reach both sites.",
+      "check": "warn",
+      "inline": [],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/0",
+          "question": "One comment that links the other site, or a linked comment at each site, is not stated.",
+          "design": "delivery: detection vs delivery"
+        }
+      ],
+      "sites": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/names.ts",
+          "line": 3
+        },
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/titles.ts",
+          "line": 3
+        }
+      ],
+      "blockedToday": "multiple-locations-unsupported"
+    },
+    {
+      "name": "multi-location-outside-diff",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "One problem with a site in the diff and a site in an unchanged file. It stays one finding. Only the first site can hold a comment.",
+      "check": "warn",
+      "inline": [],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/0",
+          "question": "Whether the outside site is a link in the comment, a summary entry or both is not stated.",
+          "design": "delivery: detection vs delivery"
+        }
+      ],
+      "sites": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/names.ts",
+          "line": 3
+        },
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/legacy.ts",
+          "line": 2,
+          "outsideDiff": true
+        }
+      ],
+      "blockedToday": "multiple-locations-unsupported"
+    },
+    {
+      "name": "fix-in-another-file",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "The problem is reported at a changed call site and its fix belongs in an unchanged file. The comment stays at the call site. The fix cannot be a native suggestion; a companion pull request can deliver it.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 11
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/0",
+          "question": "What to do with the fix when the caller has not allowed companion pull requests is not stated.",
+          "design": "delivery: delivery options by concept"
+        }
+      ],
+      "blockedToday": "fix-association-unsupported"
+    },
+    {
+      "name": "suppressions",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "The plain error gets a comment. The accepted in-source suppression is silent. The accepted external one appears quietly in the review body as debt, with its justification, and never fails the check.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        }
+      ],
+      "body": [
+        {
+          "result": "/runs/0/results/2",
+          "shows": "Backlog finding"
+        }
+      ],
+      "silent": [
+        "/runs/0/results/1"
+      ],
+      "open": [
+        {
+          "result": "/runs/0/results/3",
+          "question": "How a suppression with status underReview is presented, and whether it affects the check, is undecided.",
+          "design": "open: #9 follow-up"
+        },
+        {
+          "result": "/runs/0/results/4",
+          "question": "How a suppression with status rejected is presented, and whether it affects the check, is undecided.",
+          "design": "open: #9 follow-up"
+        }
+      ],
+      "routing": {}
+    },
+    {
+      "name": "result-kinds",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "The warning gets a comment. The review-kind result carries no severity and blocks the check until someone acknowledges it. How the other kinds appear is undecided.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/1",
+          "question": "How kind=review renders in the pull request is undecided.",
+          "design": "open: #8 follow-up"
+        },
+        {
+          "result": "/runs/0/results/2",
+          "question": "Whether kind=pass is counted in the review body or silent is undecided.",
+          "design": "open: #8 follow-up"
+        },
+        {
+          "result": "/runs/0/results/3",
+          "question": "Whether kind=notApplicable is counted in the review body or silent is undecided.",
+          "design": "open: #8 follow-up"
+        },
+        {
+          "result": "/runs/0/results/4",
+          "question": "Whether kind=informational is counted in the review body or silent is undecided.",
+          "design": "open: #8 follow-up"
+        },
+        {
+          "result": "/runs/0/results/5",
+          "question": "Whether kind=open is counted in the review body or silent is undecided.",
+          "design": "open: #8 follow-up"
+        }
+      ]
+    },
+    {
+      "name": "trust-signals",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "Every finding gets a comment. Medium rank adds nothing. Low, high and critical rank, low precision and low confidence each add a short remark. No raw number and no placeholder appears.",
+      "check": "warn",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3,
+          "remark": "rank low"
+        },
+        {
+          "result": "/runs/0/results/1",
+          "path": "src/orders.ts",
+          "line": 4
+        },
+        {
+          "result": "/runs/0/results/2",
+          "path": "src/orders.ts",
+          "line": 5,
+          "remark": "rank high"
+        },
+        {
+          "result": "/runs/0/results/3",
+          "path": "src/orders.ts",
+          "line": 6,
+          "remark": "rank critical"
+        },
+        {
+          "result": "/runs/0/results/4",
+          "path": "src/orders.ts",
+          "line": 10,
+          "remark": "precision low"
+        },
+        {
+          "result": "/runs/0/results/5",
+          "path": "src/orders.ts",
+          "line": 11,
+          "remark": "confidence low"
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/5",
+          "question": "The confidence scale and the cut-off for the caution are not stated; this case uses 0.1 on a 0-1 scale.",
+          "design": "signals: confidence"
+        },
+        {
+          "question": "Which bucket a rank of exactly 25, 50 or 75 falls in is not stated, so none is used.",
+          "design": "priority: rank"
+        }
+      ]
+    },
+    {
+      "name": "baseline-states",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "The new finding gets a comment. The unchanged and absent ones get nothing inline. The updated one follows an argument the caller passes.",
+      "check": "warn",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        }
+      ],
+      "body": [],
+      "silent": [
+        "/runs/0/results/1",
+        "/runs/0/results/3"
+      ],
+      "open": [
+        {
+          "question": "Whether an unchanged error still fails the check is not stated, so this case uses warnings.",
+          "design": "state: baselineState"
+        }
+      ],
+      "updatedPolicy": {
+        "boy-scout": "like new: a comment",
+        "narrow": "like unchanged: silent"
+      },
+      "routing": { "updated": "as-new" }
+    },
+    {
+      "name": "rich-content",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "The error gets a comment whose [query](0) link leads to the related location at the reviewed commit. The review body carries the code flow, with code shown for the essential and important steps only, and the stack as a linked outline.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 11
+        }
+      ],
+      "body": [
+        {
+          "result": "/runs/0/results/0",
+          "shows": "Input arrives"
+        }
+      ],
+      "silent": [],
+      "open": [],
+      "blockedToday": "code-flows-unsupported"
+    },
+    {
+      "name": "composite-valid",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "Three runs from two tools form one review. The two synthetic-lint runs are allowed because their automation ids differ. The notification appears in the review body as a warning, if the caller shows warnings.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        },
+        {
+          "result": "/runs/2/results/0",
+          "path": "src/orders.ts",
+          "line": 5
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": [],
+      "notifications": [
+        {
+          "run": 2,
+          "level": "warning"
+        }
+      ]
+    },
+    {
+      "name": "repeat-pass-1",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "statement": "First pass: both errors get a comment.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        },
+        {
+          "result": "/runs/0/results/1",
+          "path": "src/orders.ts",
+          "line": 4
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": []
+    },
+    {
+      "name": "repeat-pass-2",
+      "commit": "cccccccccccccccccccccccccccccccccccccccc",
+      "statement": "Second pass, after a push: the fixed error is simply absent, one error remains with the same fingerprint and one is new. The projection alone plans both. Read against the comments of the first pass, only the new one is posted. The check still fails.",
+      "check": "fail",
+      "inline": [
+        {
+          "result": "/runs/0/results/0",
+          "path": "src/orders.ts",
+          "line": 3
+        },
+        {
+          "result": "/runs/0/results/1",
+          "path": "src/orders.ts",
+          "line": 14
+        }
+      ],
+      "body": [],
+      "silent": [],
+      "open": [
+        {
+          "result": "/runs/0/results/0",
+          "question": "De-duplication is deferred to a separate tool, so posting both is acceptable until it exists.",
+          "design": "open: incremental-review tranche"
+        }
+      ],
+      "alreadyPosted": [
+        "/runs/0/results/0"
+      ]
+    }
+  ],
+  "composites": [
+    {
+      "name": "composite-duplicate-run",
+      "verdict": "invalid",
+      "statement": "Two runs share tool identity and automation id. Refused when merging.",
+      "open": []
+    },
+    {
+      "name": "composite-mixed-revisions",
+      "verdict": "invalid",
+      "statement": "The runs name two commits, but a review targets one. Refused.",
+      "open": []
+    },
+    {
+      "name": "missing-revision",
+      "verdict": "invalid",
+      "statement": "No revisionId, so line numbers have no commit to refer to. Refused.",
+      "open": []
+    },
+    {
+      "name": "composite-random-ids",
+      "verdict": "open",
+      "statement": "Two identical runs hide behind random automation ids. The design forbids random ids, but the ids are distinct, so the uniqueness rule alone accepts this.",
+      "open": [
+        {
+          "question": "Whether validation detects a random-looking id, and as a warning or an error, is not stated.",
+          "design": "conventions: automationDetails.id"
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ Each element with its own meaning is one component, in `src/presentation/`. A co
 | Attribution | Who produced the finding according to the SARIF document: the tool, the extension that defines its rule, and the rule. It is never the GitHub account that publishes the review, and no contributor identity is inferred. | §3 |
 | Alternatives | The finding's further fixes, in the producer's order, each with the exact whole-line changes it would make. None is applied, chosen, grouped or unioned. | §4 |
 | Finding section | A finding in the review body with its source association: an exact-revision link and, for lines, a literal quote. | §5 |
+| Known debt | The findings with an accepted external exception, listed once at the end of the review body. | §5.2 |
 | Incomplete-review notice | What a review merged from several tools lacks: each tool that failed or reported trouble, with its reasons. Not customizable. | §5.1 |
 | File addition, file deletion | A proposed new file, or the removal of a whole file, with the findings that carry it. | [File-operation contract](file-operation-publication-contract.md) §2 |
 | Companion reference, companion description, lifecycle note | A suggestion pull request as the review links it, its own body, and how it is accepted. | [Companion contract](companion-suggestion-pr-contract.md) §2.11 |
@@ -87,6 +88,28 @@ One SARIF document can hold the runs of several tools. A merge records who contr
 - When no item is a failure, the first line reads `**⚠️ This review may be incomplete.** Every tool finished, but some reported trouble, so problems may exist that it does not mention.`
 - A failure is also a `tool-run-incomplete` warning. The notice counts toward the body's size limit and is never truncated. No callback can replace it.
 - A composition that is malformed, or whose `completeness` disagrees with its contributors, blocks with `owned-property-invalid`. A document without a composition blocks on a failed run with `tool-invocation-failed`.
+
+### 5.2 Routed findings
+
+> **Provisional.** Not yet accepted by the owner, and not yet offered by any public operation: only preparation's internal `routing` option turns it on.
+
+With `routing`, what a finding's producer says about it decides how much attention it asks for (`src/finding-disposition.cts`):
+
+- **Shown in full:** a finding that is new or has no `baselineState`. `updated` follows the caller's choice, and blocks with `finding-routing-undecided` without one.
+- **Left out:** a finding that is `absent`, `unchanged`, or has an accepted `inSource` suppression. The outcome counts them by reason in one `findings-not-shown` note.
+- **Known debt:** a finding with an accepted `external` suppression. All of them share the body's last section, each with its justification, its source link and the finding. Their fixes are not offered.
+
+```
+**Known debt:** these findings have an accepted exception. They are listed for information.
+
+- **Accepted exception:** JUSTIFICATION · [PATH LINES at SHORT](PERMALINK)
+
+  FINDING
+```
+
+A suppression that is `underReview` or `rejected` suppresses nothing. The finding is shown with a line before it (§8), such as `**Suppression rejected:** JUSTIFICATION`.
+
+An approval hold on a finding that is left out still blocks. So does a suggestion group that would lose a change this way (`suggestion-group-split`).
 
 ## 6. Warnings list
 
@@ -167,3 +190,22 @@ Values the core shows as code spans (a rule id, a branch name) have their line b
 **Known limit: details are shown, not understood.** A required fragment must be shown, not believed. A callback can still contradict a details fragment it shows, for example by writing "not CRLF line endings" around a manual edit's `CRLF line endings`, or around a new file's details. The check cannot tell; the caller owns that wording.
 
 **Known limit.** GitHub renders with cmark-gfm. For some raw-HTML edge cases, cmark-gfm follows the HTML comment rules of CommonMark 0.29 rather than 0.31. Under 0.29, `<!-->`, `<!--->` and a comment containing `--` or ending in `-` are not comments. Where these differ, the checks follow micromark, except that such a comment is read both ways. Element balance is walked once with the comment as a comment and once with its `<!--` as text. Either walk that leaves something open refuses. So `<!-- a -- <details> -->` is refused, and so is `<details> <!-- -- </details> -->`, whose `</details>` only one reading sees. `<!-- TODO -- fix -->` is accepted. The remaining divergence is recorded for a live check against GitHub; it has not been checked yet.
+
+## 8. Components for richer findings
+
+These components exist and are tested, but preparation does not compose them yet: until it does, a review looks exactly as sections 2 to 6 describe, and code flows, stacks and graphs are still reported as unsupported. The source of each component holds its full grammar.
+
+| Component | Source | Shows |
+| --- | --- | --- |
+| Rule title | `rule-title.cts` | A severity emoji (❌ error, ⚠️ warning, ℹ️ note), then the rule id as code, linked to the rule's help when that is an absolute http(s) address. Only a result of kind `fail` has a severity; one of kind `review` leads with "Needs a look:" instead. |
+| Kind counts | `kind-counts.cts` | How many `pass`, `informational` and `notApplicable` results are not shown as comments. |
+| Suppression note | `suppression-note.cts` | The status and justification of a suppression that is under review or rejected, on a finding that is therefore still shown. |
+| Trust signals | `trust-signals.cts` | Only what departs from the ordinary: a low, high or critical rank, medium or low precision, or low confidence. An absent value is omitted, and SARIF's rank of -1 is absent, not low. |
+| Disclosure | `disclosure.cts` | A one-line summary with the detail collapsed behind it. The next three use it. |
+| Code flow | `code-flow.cts` | Numbered steps with their kinds. Essential and important steps show their code as a permalink on its own line; unimportant steps link to it. |
+| Stack | `stack.cts` | A numbered outline of linked function calls, without code. |
+| Graph | `graph.cts` | A Mermaid flowchart. A traversal highlights its edges and is followed by the walk and its state. |
+
+A finding section can also label its quote with the source's stated language (`language` of `QuotedSource`), once preparation supplies it. A language that is not a plain name, or is `suggestion` or `mermaid`, is ignored.
+
+`graphProblem` says why a graph cannot be drawn (repeated ids, or an edge or traversal that names something the graph lacks). A caller checks it before rendering, since `renderGraph` throws for such a graph.

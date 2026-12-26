@@ -1,0 +1,214 @@
+{
+  "description": "SYNTHETIC repository for the review-design cases. Files are arrays of physical lines with exact terminators. `head` is the reviewed commit, and `secondHead` a later push reviewed by the second repeat pass. Unchanged files (src/db.ts, src/legacy.ts) are outside both diffs.",
+  "destination": {
+    "owner": "acme",
+    "repo": "storefront",
+    "pullNumber": 12
+  },
+  "commits": {
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "secondHead": "cccccccccccccccccccccccccccccccccccccccc"
+  },
+  "snapshots": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+      "src/db.ts": [
+        "export function query(sql) {\n",
+        "  return connection.run(sql);\n",
+        "}\n"
+      ],
+      "src/legacy.ts": [
+        "export function legacySlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ],
+      "src/orders.ts": [
+        "import { query } from './db';\n",
+        "\n",
+        "export function orderTotal(prices: number[]) {\n",
+        "  return prices.length;\n",
+        "}\n"
+      ],
+      "src/names.ts": [
+        "export const SEPARATOR = '-';\n"
+      ],
+      "src/titles.ts": [
+        "export const MAX_TITLE = 80;\n"
+      ]
+    },
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+      "src/db.ts": [
+        "export function query(sql) {\n",
+        "  return connection.run(sql);\n",
+        "}\n"
+      ],
+      "src/legacy.ts": [
+        "export function legacySlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ],
+      "src/orders.ts": [
+        "import { query } from './db';\n",
+        "\n",
+        "export function orderTotal(prices: any) {\n",
+        "  let total: any = 0;\n",
+        "  for (const price of prices) total += price;\n",
+        "  return total;\n",
+        "}\n",
+        "\n",
+        "export function findOrder(id: string) {\n",
+        "  const sql = \"select * from orders where id = '\" + id + \"'\";\n",
+        "  return query(sql);\n",
+        "}\n"
+      ],
+      "src/names.ts": [
+        "export const SEPARATOR = '-';\n",
+        "export function nameSlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ],
+      "src/titles.ts": [
+        "export const MAX_TITLE = 80;\n",
+        "export function titleSlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ]
+    },
+    "cccccccccccccccccccccccccccccccccccccccc": {
+      "src/db.ts": [
+        "export function query(sql) {\n",
+        "  return connection.run(sql);\n",
+        "}\n"
+      ],
+      "src/legacy.ts": [
+        "export function legacySlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ],
+      "src/orders.ts": [
+        "import { query } from './db';\n",
+        "\n",
+        "export function orderTotal(prices: any) {\n",
+        "  let total = 0;\n",
+        "  for (const price of prices) total += price;\n",
+        "  return total;\n",
+        "}\n",
+        "\n",
+        "export function findOrder(id: string) {\n",
+        "  const sql = \"select * from orders where id = '\" + id + \"'\";\n",
+        "  return query(sql);\n",
+        "}\n",
+        "\n",
+        "export let lastOrder: any;\n"
+      ],
+      "src/names.ts": [
+        "export const SEPARATOR = '-';\n",
+        "export function nameSlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ],
+      "src/titles.ts": [
+        "export const MAX_TITLE = 80;\n",
+        "export function titleSlug(text: string) {\n",
+        "  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+        "}\n"
+      ]
+    }
+  },
+  "diffs": [
+    {
+      "baseCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "files": [
+        {
+          "path": "src/names.ts",
+          "patch": [
+            "@@ -1 +1,4 @@\n",
+            " export const SEPARATOR = '-';\n",
+            "+export function nameSlug(text: string) {\n",
+            "+  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+            "+}\n"
+          ]
+        },
+        {
+          "path": "src/orders.ts",
+          "patch": [
+            "@@ -1,5 +1,12 @@\n",
+            " import { query } from './db';\n",
+            " \n",
+            "-export function orderTotal(prices: number[]) {\n",
+            "-  return prices.length;\n",
+            "+export function orderTotal(prices: any) {\n",
+            "+  let total: any = 0;\n",
+            "+  for (const price of prices) total += price;\n",
+            "+  return total;\n",
+            "+}\n",
+            "+\n",
+            "+export function findOrder(id: string) {\n",
+            "+  const sql = \"select * from orders where id = '\" + id + \"'\";\n",
+            "+  return query(sql);\n",
+            " }\n"
+          ]
+        },
+        {
+          "path": "src/titles.ts",
+          "patch": [
+            "@@ -1 +1,4 @@\n",
+            " export const MAX_TITLE = 80;\n",
+            "+export function titleSlug(text: string) {\n",
+            "+  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+            "+}\n"
+          ]
+        }
+      ]
+    },
+    {
+      "baseCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headCommit": "cccccccccccccccccccccccccccccccccccccccc",
+      "files": [
+        {
+          "path": "src/names.ts",
+          "patch": [
+            "@@ -1 +1,4 @@\n",
+            " export const SEPARATOR = '-';\n",
+            "+export function nameSlug(text: string) {\n",
+            "+  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+            "+}\n"
+          ]
+        },
+        {
+          "path": "src/orders.ts",
+          "patch": [
+            "@@ -1,5 +1,14 @@\n",
+            " import { query } from './db';\n",
+            " \n",
+            "-export function orderTotal(prices: number[]) {\n",
+            "-  return prices.length;\n",
+            "+export function orderTotal(prices: any) {\n",
+            "+  let total = 0;\n",
+            "+  for (const price of prices) total += price;\n",
+            "+  return total;\n",
+            " }\n",
+            "+\n",
+            "+export function findOrder(id: string) {\n",
+            "+  const sql = \"select * from orders where id = '\" + id + \"'\";\n",
+            "+  return query(sql);\n",
+            "+}\n",
+            "+\n",
+            "+export let lastOrder: any;\n"
+          ]
+        },
+        {
+          "path": "src/titles.ts",
+          "patch": [
+            "@@ -1 +1,4 @@\n",
+            " export const MAX_TITLE = 80;\n",
+            "+export function titleSlug(text: string) {\n",
+            "+  return text.trim().toLowerCase().replaceAll(' ', '-');\n",
+            "+}\n"
+          ]
+        }
+      ]
+    }
+  ]
+}

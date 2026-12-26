@@ -342,6 +342,21 @@ export const DIAGNOSTIC_CATALOG = {
     title: 'Attachments are not supported',
     remedies: ['Remove them, or describe them in the message.'],
   },
+  'finding-routing-undecided': {
+    severity: 'error',
+    title: 'It is not settled how to show this finding',
+    remedies: ['Correct the finding\'s `baselineState` or `suppressions`, or choose how `updated` findings are read.'],
+  },
+  'suggestion-group-split': {
+    severity: 'error',
+    title: 'A suggestion group would lose a change',
+    remedies: ['Regroup the findings, so that a group holds only findings the review shows.'],
+  },
+  'findings-not-shown': {
+    severity: 'note',
+    title: 'Some findings are not in the review',
+    remedies: [],
+  },
   'suppressed-result-unsupported': {
     severity: 'error',
     title: 'Suppressions are not supported',
