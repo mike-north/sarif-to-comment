@@ -119,6 +119,11 @@ describe('assess, from the document alone', () => {
     assert.equal((await assess(file, ['--silent-findings', 'assess'])).status, 4);
   });
 
+  test('a suppression nobody accepted does not hide a finding', async () => {
+    const file = sarif([result({ level: 'error', suppressions: [{ kind: 'external', status: 'underReview' }] })]);
+    assert.equal((await assess(file)).status, 4);
+  });
+
   test('an updated finding is refused until the caller chooses', async () => {
     const file = sarif([result({ level: 'error', baselineState: 'updated' })]);
     const refused = await assess(file);

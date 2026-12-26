@@ -74,7 +74,7 @@ These defaults are provisional. They were chosen to write a first draft, not by 
 Nothing is cleared by a guess:
 
 - A run whose tool did not complete never gives a pass. The status is `incomplete`, unless the findings already fail.
-- A run about another commit is refused. So is a finding whose suppression is under review, rejected or otherwise not covered by the design.
+- A run about another commit is refused. So is a finding whose suppressions the design doesn't cover, such as one suppressed both in the source and externally. A suppression that is under review or rejected suppresses nothing (provisional), so that finding counts like any other.
 - Published comments don't record their findings yet (pull request 71 has the marker). Until they do, a reply to an inline comment and a `published-before` bypass reach nothing, so the findings stay failing. The output says so.
 - Whether a grouped fix was applied only in part is not checked. The output says so when the document has groups.
 

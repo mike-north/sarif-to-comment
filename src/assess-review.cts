@@ -116,7 +116,6 @@ function diagnose(code: keyof typeof DIAGNOSTICS, message: string, pointer: stri
 
 const UNDECIDED: Readonly<Record<UndecidedReason, string>> = {
   'updated-policy-missing': 'The finding is marked `updated`. Choose whether such findings count as new or as unchanged.',
-  'suppression-not-accepted': 'The finding has a suppression that is under review or was rejected.',
   'suppression-kinds-mixed': 'The finding is suppressed both in the source and externally.',
   'external-suppression-on-unchanged': 'The finding is unchanged and suppressed externally.',
 };
