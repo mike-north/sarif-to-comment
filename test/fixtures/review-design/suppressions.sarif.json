@@ -1,0 +1,181 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "properties": {
+    "synthetic": true
+  },
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "synthetic-lint",
+          "version": "1.0.0",
+          "rules": [
+            {
+              "id": "example-rule",
+              "helpUri": "https://example.com/synthetic/example-rule",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "synthetic-lint/src"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/acme/storefront",
+          "revisionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "results": [
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Plain finding"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 3,
+                  "startColumn": 28,
+                  "endColumn": 39,
+                  "snippet": {
+                    "text": "prices: any"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Reviewed exception"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 3,
+                  "endColumn": 17,
+                  "snippet": {
+                    "text": "let total: any"
+                  }
+                }
+              }
+            }
+          ],
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "status": "accepted",
+              "justification": "Synthetic justification"
+            }
+          ]
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Backlog finding"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 5,
+                  "startColumn": 8,
+                  "endColumn": 29,
+                  "snippet": {
+                    "text": "const price of prices"
+                  }
+                }
+              }
+            }
+          ],
+          "suppressions": [
+            {
+              "kind": "external",
+              "status": "accepted",
+              "justification": "Synthetic justification"
+            }
+          ]
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Pending exception"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 6,
+                  "startColumn": 3,
+                  "endColumn": 15,
+                  "snippet": {
+                    "text": "return total"
+                  }
+                }
+              }
+            }
+          ],
+          "suppressions": [
+            {
+              "kind": "external",
+              "status": "underReview",
+              "justification": "Synthetic justification"
+            }
+          ]
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Refused exception"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 10,
+                  "startColumn": 3,
+                  "endColumn": 12,
+                  "snippet": {
+                    "text": "const sql"
+                  }
+                }
+              }
+            }
+          ],
+          "suppressions": [
+            {
+              "kind": "external",
+              "status": "rejected",
+              "justification": "Synthetic justification"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
