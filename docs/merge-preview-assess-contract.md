@@ -1,6 +1,6 @@
 # Merge, preview and assess: proposed commands
 
-Proposal · December 26, 2026. Nothing here has been accepted by the owner. It proposes three commands beside the existing ones in `src/cli.cts`. `preview` is implemented as a private module (`src/preview-sarif-review.cts`), exported by neither the CLI nor the library. `merge` and `assess` depend on modules being written separately (`src/unify-sarif.cts`, `src/assess-findings.cts`), so their options may change when those land.
+Proposal · December 26, 2026. Nothing here has been accepted by the owner. It adds three commands beside the existing ones in `src/cli.cts`. `merge` (`src/unify-sarif.cts`) and `preview` (`src/preview-sarif-review.cts`) are implemented in the CLI, and the library does not export them. `assess` is not wired in: it waits for the owner decisions below.
 
 | Command | Question it answers | Network | Writes |
 | --- | --- | --- | --- |
@@ -15,19 +15,21 @@ All three take `--format human|json|toon` and `--color` as every command does. N
 ## `merge`
 
 ```text
-sarif-to-comment merge --sarif FILE... --output FILE [--expect NAME[:ID]]...
+sarif-to-comment merge --source NAME=FILE [--source NAME=FILE]... --output FILE
+                       [--repo OWNER/REPO --commit FULLSHA]
 ```
 
-- `--sarif` takes one or more files, so that a shell glob works. This is new: every existing command takes one.
-- `--expect` names a tool that must have a run in the input, by `tool.driver.name`, optionally with its `automationDetails.id`. The output is written even when one is missing.
+- `--source` names each contributor the caller expects. The name should say what was analyzed and stay the same between runs: a run with no `automationDetails.id` gets `NAME/`.
+- A source whose file is missing or unusable does not stop the others. The document records the gap as a run whose invocation failed.
+- `--repo` and `--commit`, given together, require every run to name that commit.
 - `--output` refuses to overwrite an existing file, as `init` does.
 
-Refused, with nothing written: invalid SARIF, two runs with the same tool and `automationDetails.id`, runs about different commits, and a run that names no commit.
+Refused, with nothing written: two runs with the same tool and `automationDetails.id`, a generated id, runs about different commits, a run that names no commit, and malformed `sarifToComment` metadata.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | written, and every expected tool is present |
-| 3 | written, but an expected tool is missing |
+| 0 | written, and every source reported (a tool may still have reported trouble of its own, which is a warning) |
+| 3 | written, but a source produced nothing usable |
 | 2 | refused |
 | 1 | usage or operational error |
 
@@ -51,13 +53,15 @@ Exit status: 0 a review was prepared; 2 blocked, with every problem listed; 1 us
 sarif-to-comment assess --sarif FILE [--repo OWNER/REPO --pull N]
 ```
 
+`src/assess-findings.cts` (pull request 67) decides the outcome, but deliberately has no default for two policy choices: whether unchanged and suppressed findings affect the check, and whether a bypass of the whole pull request covers findings that appear later. Until the owner decides them, the command can't be written without settling them silently.
+
 Without a pull request, the outcome comes from the findings alone. With one, it also reads the acknowledgments and bypasses in the pull request's comments, and needs a token. It reports the outcome and sets no status on GitHub.
 
 Exit status: 0 pass or warn; 2 fail; 1 usage or operational error.
 
 ## Open questions for the owner
 
-1. **Failed tools block the whole review.** Preparation refuses a document in which a run has `executionSuccessful: false`. The review design says to show what was found and mark the review as incomplete. After a merge, one failed tool would therefore block every other tool's findings. Which should win?
+1. **An incomplete merge can't be shown.** Preparation refuses a document in which a run has `executionSuccessful: false`, and that is exactly how `merge` records a missing source. So `preview` and `publish` block the whole review, although the review design says to show what was found and mark it as incomplete. Which should win?
 2. **One unsupported finding blocks everything.** Multiple locations, related locations, code flows and suppressions are refused today, and refusal is for the whole document. That rule was made for one tool's file; merging makes it much more likely to trigger.
 3. **Credential in GitHub Actions.** Publishing needs a personal access token. Is that acceptable for a single developer adopting this alone, or should the Actions token be supported?
 4. **A run that names no commit.** The design calls this an error, and `merge` follows it. Common formatters, ESLint's included, don't record the commit, so every producer needs an extra step (the example uses `jq`). Should `merge` accept a `--commit` to fill it in?

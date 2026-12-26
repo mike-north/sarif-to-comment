@@ -1,13 +1,13 @@
 /**
  * The example workflow docs/examples/merged-review-preview.workflow.yml: the
  * properties that make it safe to copy. It is documentation and never runs
- * here. Its `merge` and `preview` commands are only proposed, so they are not
- * checked against the CLI's help until they exist.
+ * here.
  *
  * @see https://docs.github.com/en/actions/reference/security/secure-use
  */
 
 import * as assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { describe, test } from 'node:test';
@@ -16,6 +16,7 @@ import { parse } from 'yaml';
 import { asArray, asRecord } from './support/runtime-types.mts';
 
 const FILE = path.resolve(import.meta.dirname, '..', 'docs', 'examples', 'merged-review-preview.workflow.yml');
+const BIN = path.resolve(import.meta.dirname, '..', 'dist', 'sarif-to-comment.cjs');
 const TEXT = fs.readFileSync(FILE, 'utf8');
 const WORKFLOW = asRecord(parse(TEXT));
 const JOBS = asRecord(WORKFLOW['jobs']);
@@ -56,10 +57,20 @@ describe('the merged review preview example', () => {
     }
   });
 
+  test('uses only options the CLI documents', () => {
+    for (const command of ['merge', 'preview']) {
+      const run = stepsOf('preview').map((s) => textOf(s, 'run')).find((text) => text.includes(`sarif-to-comment@0.4.0 ${command} `)) ?? '';
+      const options = [...run.slice(run.indexOf(` ${command} `)).matchAll(/ (--[a-z-]+)/g)].map((m) => m[1] ?? '');
+      assert.ok(options.length > 0, command);
+      const help = spawnSync(process.execPath, [BIN, command, '--help'], { encoding: 'utf8' }).stdout;
+      for (const option of options) assert.match(help, new RegExp(`^ {2}${option}\\b`, 'm'), `${command} ${option}`);
+    }
+  });
+
   test('expects exactly the slices it analyzes', () => {
     const matrix = asRecord(asRecord(asRecord(JOBS['analyze'])['strategy'])['matrix']);
     const slices = asArray(matrix['include']).map((entry) => String(asRecord(entry)['slice']));
     const merge = stepsOf('preview').map((s) => textOf(s, 'run')).find((run) => run.includes(' merge ')) ?? '';
-    assert.deepEqual([...merge.matchAll(/--expect ESLint:(\S+)\//g)].map((m) => m[1]), slices);
+    assert.deepEqual([...merge.matchAll(/--source eslint-(\S+)=/g)].map((m) => m[1]), slices);
   });
 });
