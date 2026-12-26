@@ -4,7 +4,8 @@
  * Expected answers are written by hand from the design's rules: new findings
  * are shown; unchanged and absent ones are silent; updated ones follow the
  * caller, with no default; accepted in-source suppressions are silent and
- * accepted external ones are debt with their justification. Every case the
+ * accepted external ones are debt with their justification; one under review
+ * or rejected suppresses nothing. Every case the
  * design leaves open must come back as `undecided` with its own reason.
  */
 
@@ -82,18 +83,19 @@ describe('finding disposition', () => {
     });
   });
 
-  describe('cases the design leaves open', () => {
-    test('a suppression under review or rejected, also beside an accepted one', () => {
-      for (const status of ['underReview', 'rejected'] as const) {
-        for (const kind of ['inSource', 'external'] as const) {
-          const open: IFindingSuppression = { kind, status };
-          for (const suppressions of [[open], [IN_SOURCE, open], [open, EXTERNAL]]) {
-            assert.deepEqual(findingDisposition({ suppressions }), { disposition: 'undecided', reason: 'suppression-not-accepted' });
-          }
+  test('a suppression under review or rejected suppresses nothing, also beside an accepted one', () => {
+    for (const status of ['underReview', 'rejected'] as const) {
+      for (const kind of ['inSource', 'external'] as const) {
+        const open: IFindingSuppression = { kind, status };
+        for (const suppressions of [[open], [IN_SOURCE, open], [open, EXTERNAL]]) {
+          assert.deepEqual(findingDisposition({ suppressions }), { disposition: 'present' });
+          assert.deepEqual(findingDisposition({ baselineState: 'unchanged', suppressions }), { disposition: 'silent', reason: 'unchanged' });
         }
       }
-    });
+    }
+  });
 
+  describe('cases the design leaves open', () => {
     test('an external suppression on an unchanged finding', () => {
       assert.deepEqual(findingDisposition({ baselineState: 'unchanged', suppressions: [EXTERNAL] }), {
         disposition: 'undecided',
