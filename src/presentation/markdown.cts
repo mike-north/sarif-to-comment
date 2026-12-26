@@ -23,6 +23,11 @@ export const SEPARATOR = '\n\n---\n\n';
  */
 const MENTION = /(?<![A-Za-z0-9_`])(@[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)?)/;
 
+/** Plain text split around its @mentions: the entries at odd positions are the mentions. */
+export function splitMentions(text: string): string[] {
+  return text.split(MENTION);
+}
+
 /** Characters that CommonMark/GFM may interpret anywhere in a line of plain text. */
 const INLINE_MARKDOWN = /[\\`*_[\]<>#!|~{}&]/g;
 
@@ -63,7 +68,7 @@ function escapeLine(line: string): string {
  * mention handling inside code spans is not live-verified.)
  */
 function escapeInline(text: string): string {
-  return text.split(MENTION).map((part, i) => (i % 2 === 1 ? codeSpan(part) : part.replace(INLINE_MARKDOWN, '\\$&'))).join('');
+  return splitMentions(text).map((part, i) => (i % 2 === 1 ? codeSpan(part) : part.replace(INLINE_MARKDOWN, '\\$&'))).join('');
 }
 
 /**

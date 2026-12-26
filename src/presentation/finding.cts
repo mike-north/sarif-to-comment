@@ -24,7 +24,7 @@
  *   status  = "**Level:** " level, "**Kind:** " kind and "**Baseline:** " state,
  *             those stated, joined by " · "
  *   section = [ "**Source:** [" path " " lines " at " short commit "](" permalink ")\n\n"
- *               fence "\n" source text "\n" fence "\n\n" ] finding
+ *               fence [ language ] "\n" source text "\n" fence "\n\n" ] finding
  *             (a whole-file source has no lines and no quote)
  *
  * @see https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html (3.27.9 kind, 3.27.10 level, 3.27.24 baselineState)
@@ -57,11 +57,21 @@ export interface IFindingContent {
 
 /**
  * The exact source a finding section quotes: a file at a commit, its
- * permalink, and — for a line range — the lines and their literal text.
+ * permalink, and — for a line range — the lines, their literal text and, when
+ * the SARIF document states it, their language.
  */
 export type QuotedSource =
   | { readonly path: string; readonly commit: string; readonly url: string; readonly lines?: undefined }
-  | { readonly path: string; readonly commit: string; readonly url: string; readonly lines: { readonly startLine: number; readonly endLine: number; readonly text: string } };
+  | { readonly path: string; readonly commit: string; readonly url: string; readonly lines: { readonly startLine: number; readonly endLine: number; readonly text: string; readonly language?: string } };
+
+/**
+ * A stated language as a fence's info string, or none when it is not a plain
+ * name. "suggestion" is GitHub's own block type, never a language, and
+ * "mermaid" would draw the quoted source instead of showing it.
+ */
+function fenceLanguage(language: string): string {
+  return /^[A-Za-z0-9][A-Za-z0-9+#._-]*$/.test(language) && !/^(?:suggestion|mermaid)$/i.test(language) ? language : '';
+}
 
 /** One finding (see the module documentation). */
 export function renderFinding(finding: IFindingContent): string {
@@ -85,6 +95,6 @@ export function renderFindingSection(finding: string, source: QuotedSource | und
   if (source.lines === undefined) {
     return `**Source:** [${escapePlainInline(source.path)} at ${short}](${source.url})\n\n${finding}`;
   }
-  const { startLine, endLine, text } = source.lines;
-  return `**Source:** [${escapePlainInline(source.path)} ${lineSpan(startLine, endLine)} at ${short}](${source.url})\n\n${fenced(text)}\n\n${finding}`;
+  const { startLine, endLine, text, language } = source.lines;
+  return `**Source:** [${escapePlainInline(source.path)} ${lineSpan(startLine, endLine)} at ${short}](${source.url})\n\n${fenced(text, language === undefined ? '' : fenceLanguage(language))}\n\n${finding}`;
 }
