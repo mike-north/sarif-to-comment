@@ -17,9 +17,10 @@
  * Rules, in the order they apply:
  *
  * 1. An `absent` finding is gone, so it is silent whatever else it carries.
- * 2. A suppression that is `underReview` or `rejected` is undecided, also
- *    beside an accepted one. A suppression without a status is read as
- *    accepted.
+ * 2. A finding with a suppression that is `underReview` or `rejected` is not
+ *    suppressed, even beside an accepted one: the rules below read it as if
+ *    it had none. (Provisional, not yet confirmed by the owner.) A
+ *    suppression without a status is read as accepted.
  * 3. Accepted `inSource` and `external` suppressions together are undecided.
  * 4. An accepted `inSource` suppression is silent: the directive was in
  *    all likelihood reviewed with the code that carries it.
@@ -65,7 +66,6 @@ export type SilentReason = 'absent' | 'unchanged' | 'suppressed-in-source';
 
 /** Which case the design leaves open. */
 export type UndecidedReason =
-  | 'suppression-not-accepted'
   | 'suppression-kinds-mixed'
   | 'updated-policy-missing'
   | 'external-suppression-on-unchanged';
@@ -96,12 +96,10 @@ function baselineLane(
 
 /** The disposition of one finding (see the module documentation). */
 export function findingDisposition(finding: IDispositionInput, updated?: UpdatedFindingPolicy): FindingDisposition {
-  const { baselineState, suppressions = [] } = finding;
+  const { baselineState, suppressions: stated = [] } = finding;
   if (baselineState === 'absent') return { disposition: 'silent', reason: 'absent' };
 
-  if (suppressions.some((s) => s.status === 'underReview' || s.status === 'rejected')) {
-    return { disposition: 'undecided', reason: 'suppression-not-accepted' };
-  }
+  const suppressions = stated.some((s) => s.status === 'underReview' || s.status === 'rejected') ? [] : stated;
   const external = suppressions.filter((s) => s.kind === 'external');
   const hasInSource = external.length < suppressions.length;
   if (hasInSource && external.length > 0) return { disposition: 'undecided', reason: 'suppression-kinds-mixed' };
