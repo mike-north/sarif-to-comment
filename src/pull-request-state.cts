@@ -9,8 +9,8 @@
  * whose comment counts, is the assessment's decision.
  *
  * Boundaries:
- *   - It only reads, through the two functions the caller injects: the head
- *     commit, and complete REST listings. Transport, authentication,
+ *   - It only reads, through the two functions the caller injects: the pull
+ *     request itself, and complete REST listings. Transport, authentication,
  *     pagination and retries belong to them.
  *   - The state is complete or the read rejects. A failed listing
  *     propagates; a malformed item, a listing GitHub may have cut short, or a
@@ -77,6 +77,8 @@ export interface IPullRequestState {
   readonly pullNumber: number;
   /** The head commit, the same before and after everything else was read. */
   readonly headCommit: string;
+  /** The login of the pull request's author, or null when GitHub names no account. */
+  readonly author: string | null;
   /** Ordered by creation time, then kind (conversation, review, inline), then id. */
   readonly comments: readonly IPullRequestComment[];
   /** In the order GitHub lists them. */
@@ -85,8 +87,8 @@ export interface IPullRequestState {
 
 /** The reads this module makes, all on the repository of the pull request. */
 export interface IPullRequestStateReads {
-  /** The pull request's current head commit. */
-  readonly readHeadCommit: (pullNumber: number) => Promise<string>;
+  /** The pull request's current head commit, and its author's login. */
+  readonly readPullRequest: (pullNumber: number) => Promise<Pick<IPullRequestState, 'headCommit' | 'author'>>;
   /**
    * Every item of a paginated REST listing, given its path below the
    * repository (`/pulls/7/reviews`) and what it is called in an error.
@@ -264,7 +266,7 @@ function compareComments(a: IPullRequestComment, b: IPullRequestComment): number
  * one complete state.
  */
 export async function readPullRequestState(pullNumber: number, reads: IPullRequestStateReads): Promise<IPullRequestState> {
-  const headCommit = await reads.readHeadCommit(pullNumber);
+  const { headCommit, author } = await reads.readPullRequest(pullNumber);
   const pull = `/pulls/${String(pullNumber)}`;
 
   const conversation = (await reads.listAll(`/issues/${String(pullNumber)}/comments`, 'conversation comment list')).map(conversationComment);
@@ -288,7 +290,7 @@ export async function readPullRequestState(pullNumber: number, reads: IPullReque
       `Pull request #${String(pullNumber)} lists ${String(commits.length)} commits. GitHub lists at most ${String(COMMIT_LISTING_CAP)}, so some may be missing.`);
   }
 
-  const headAfter = await reads.readHeadCommit(pullNumber);
+  const { headCommit: headAfter } = await reads.readPullRequest(pullNumber);
   if (headAfter !== headCommit) {
     throw new PullRequestStateError('head-moved',
       `Pull request #${String(pullNumber)} moved from ${headCommit} to ${headAfter} while its state was read. Read it again.`);
@@ -298,5 +300,5 @@ export async function readPullRequestState(pullNumber: number, reads: IPullReque
       `GitHub's commit list for pull request #${String(pullNumber)} does not contain its head commit ${headCommit}.`);
   }
 
-  return { pullNumber, headCommit, comments: [...conversation, ...reviews, ...inline].sort(compareComments), commits };
+  return { pullNumber, headCommit, author, comments: [...conversation, ...reviews, ...inline].sort(compareComments), commits };
 }
