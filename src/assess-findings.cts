@@ -246,9 +246,9 @@ function memberKey(groupId: string, memberId: string): string {
 function parseCommand(
   body: string, commands: IAssessmentCommands,
 ): { readonly name: keyof IAssessmentCommands; readonly text: string } | null {
-  const match = /^([^\s:]+)(?::|\s|$)([\s\S]*)$/.exec(body);
-  const text = (match?.[2] ?? '').trim();
-  switch (match?.[1]) {
+  const [, word = '', rest = ''] = /^([^\s:]+)(?::|\s|$)([\s\S]*)$/.exec(body) ?? [];
+  const text = rest.trim();
+  switch (word) {
     case commands.acknowledge:
       return { name: 'acknowledge', text };
     case commands.appliedByHand:
@@ -262,7 +262,10 @@ function parseCommand(
 
 function readSignals(input: IAssessFindingsInput): ISignals {
   const { published, policy } = input;
-  const threads = new Map(published.filter(({ kind }) => kind === 'inline').map((comment) => [comment.id, comment]));
+  const threads = new Map<number, IPublishedComment>();
+  for (const comment of published) {
+    if (comment.kind === 'inline') threads.set(comment.id, comment);
+  }
   const acknowledged = new Map<string, IAssessmentSignal>();
   const acknowledgedMembers = new Set<string>();
   const appliedByHand = new Set<string>();
