@@ -1785,6 +1785,66 @@ describe('regression: a failed analysis is never presented as a complete review 
   });
 });
 
+describe('a merged review says what it lacks', () => {
+  const failedRun = (name: string, text: string) => ({ tool: { driver: { name } }, columnKind: 'utf16CodeUnits', results: [],
+    invocations: [{ executionSuccessful: false, toolExecutionNotifications: [{ level: 'error', message: { text } }] }] });
+  /** `log` with the runs and composition a merge of several tools records. */
+  const merged = (log: ISarifLog, completeness: string, contributors: readonly unknown[], runs: readonly object[] = []) =>
+    ({ ...log, runs: [...log.runs, ...runs], properties: { sarifToComment: { composition: { completeness, contributors } } } });
+  const LINT = { name: 'lint', status: 'reported' };
+  const INCOMPLETE = '**⚠️ This review is incomplete.** Not every tool finished, so problems may exist that it does not mention.';
+
+  test('a missing tool is named first, with its reason as literal text, and its absence does not block', async () => {
+    const { outcome } = await prepare(merged(sarifLog([result('found')]), 'incomplete', [LINT, { name: 'types', status: 'missing' }],
+      [failedRun('types', 'crashed <!-- @octocat\n# hidden')]));
+    assertReady(outcome);
+    const [notice, finding, ...rest] = outcome.review.body.split(SEP);
+    assert.equal(notice, `${INCOMPLETE}\n\n- **types** did not complete its analysis: crashed \\<\\!-- \`@octocat\` \\# hidden`);
+    assert.ok(finding?.startsWith('found'));
+    assert.deepEqual(rest, []);
+    assert.deepEqual(outcome.warnings.map((w) => [w.code, w.location?.pointer]), [['tool-run-incomplete', '/runs/1/invocations/0']]);
+    // Evidence still counts the general sections only.
+    assert.equal(dig(outcome.evidence, 0, 'bodySectionIndex'), 0);
+  });
+
+  test('a review without findings is not silent about a missing tool', async () => {
+    const { outcome } = await prepare(merged(sarifLog([]), 'incomplete', [LINT, { name: 'types', status: 'missing' }]));
+    assertReady(outcome);
+    assert.equal(outcome.review.body, `${INCOMPLETE}\n\n- **types** did not complete its analysis. It gave no reason.`);
+    assert.deepEqual(outcome.warnings.map((w) => w.code), ['tool-run-incomplete']);
+  });
+
+  test('a tool that finished with trouble is a caveat, not a gap', async () => {
+    const { outcome } = await prepare(merged(sarifLog([result('found')], { invocations: [{ executionSuccessful: true,
+      toolExecutionNotifications: [{ message: { text: 'skipped a.ts' } }, { level: 'note', message: { text: 'took 3 s' } }] }] }),
+    'caveated', [{ name: 'lint', status: 'caveated' }]));
+    assertReady(outcome);
+    assert.equal(outcome.review.body.split(SEP)[0],
+      '**⚠️ This review may be incomplete.** Every tool finished, but some reported trouble, so problems may exist that it does not mention.\n\n'
+      + '- **T** reported trouble with its own analysis: skipped a.ts');
+  });
+
+  test('a complete merge reads as any other review', async () => {
+    const plain = await prepare(sarifLog([result('found')]));
+    const { outcome } = await prepare(merged(sarifLog([result('found')]), 'complete', [LINT]));
+    assertReady(outcome);
+    assertReady(plain.outcome);
+    assert.equal(outcome.review.body, plain.outcome.review.body);
+    assert.deepEqual(outcome.warnings, []);
+  });
+
+  test('a composition that is malformed, or contradicts itself, blocks', async () => {
+    for (const [completeness, contributors] of [
+      ['complete', [{ name: 'types', status: 'missing' }]],
+      ['complete', [{ name: 'types', status: 'absent' }]],
+      ['complete', []],
+    ] as const) {
+      const { outcome } = await prepare(merged(sarifLog([result('found')]), completeness, contributors));
+      assertBlocked(outcome, [['owned-property-invalid', '/properties']]);
+    }
+  });
+});
+
 describe('regression: producer HTML can never hide later content', () => {
   const md = (markdown: string, locations?: readonly unknown[]) => ({ message: { text: 'x', markdown }, ...(locations ? { locations } : {}) });
 

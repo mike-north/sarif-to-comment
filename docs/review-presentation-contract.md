@@ -14,6 +14,7 @@ Each element with its own meaning is one component, in `src/presentation/`. A co
 | Attribution | Who produced the finding according to the SARIF document: the tool, the extension that defines its rule, and the rule. It is never the GitHub account that publishes the review, and no contributor identity is inferred. | §3 |
 | Alternatives | The finding's further fixes, in the producer's order, each with the exact whole-line changes it would make. None is applied, chosen, grouped or unioned. | §4 |
 | Finding section | A finding in the review body with its source association: an exact-revision link and, for lines, a literal quote. | §5 |
+| Incomplete-review notice | What a review merged from several tools lacks: each tool that failed or reported trouble, with its reasons. Not customizable. | §5.1 |
 | File addition, file deletion | A proposed new file, or the removal of a whole file, with the findings that carry it. | [File-operation contract](file-operation-publication-contract.md) §2 |
 | Companion reference, companion description, lifecycle note | A suggestion pull request as the review links it, its own body, and how it is accepted. | [Companion contract](companion-suggestion-pr-contract.md) §2.11 |
 | Companion index | The review body's list of the suggestion pull requests that belong to this review: those it creates and the existing ones the caller selects (D56), each by its identity link. | [Companion contract](companion-suggestion-pr-contract.md) §2.13.3 |
@@ -67,6 +68,25 @@ A finding published in the review body rather than inline keeps its source assoc
 ```
 
 `PERMALINK` is `https://github.com/OWNER/REPO/blob/COMMIT/PATH`, with `?plain=1#LA` or `?plain=1#LA-LB` for lines. `?plain=1` asks GitHub for the source view: for a file GitHub renders (Markdown, for example), the default view is a preview without line anchors, so a line link would not reach its line. It is harmless for other files. A link without lines (a whole-file location, a deletion) has no query. Each path segment is percent-encoded, including `(`, `)`, `!`, `'` and `*`. `SHORT` is the commit's first seven characters. A whole-file location has no lines and no quote. `SOURCE` is the located lines' exact text, in a fence longer than any backtick run inside. Body sections are joined by `\n\n---\n\n`.
+
+### 5.1 Incomplete-review notice
+
+> **Provisional.** Not yet accepted by the owner: whether a merged review with a gap is published with this notice, or blocked, is an open choice.
+
+One SARIF document can hold the runs of several tools. A merge records who contributed in the log's `properties.sarifToComment.composition`: a `completeness` (`complete`, `caveated` or `incomplete`) and a list of `contributors`, each with a `name` and a `status` (`reported`, `caveated` or `missing`). In such a document, a tool that failed does not block the other tools' findings. The review body begins with this notice instead, before the companion index:
+
+```
+**⚠️ This review is incomplete.** Not every tool finished, so problems may exist that it does not mention.
+
+- **TOOL** did not complete its analysis: REASON; REASON
+- **TOOL** reported trouble with its own analysis: REASON
+```
+
+- An item is a run whose invocation failed (`did not complete its analysis`) or succeeded with warning or error notifications (`reported trouble with its own analysis`). `REASON` is each such notification's message, as literal text on one line. Without one, the item ends `. It gave no reason.`
+- A contributor recorded as missing that has no failed run under its name is an item too, as is each caveated contributor when no run reports trouble.
+- When no item is a failure, the first line reads `**⚠️ This review may be incomplete.** Every tool finished, but some reported trouble, so problems may exist that it does not mention.`
+- A failure is also a `tool-run-incomplete` warning. The notice counts toward the body's size limit and is never truncated. No callback can replace it.
+- A composition that is malformed, or whose `completeness` disagrees with its contributors, blocks with `owned-property-invalid`. A document without a composition blocks on a failed run with `tool-invocation-failed`.
 
 ## 6. Warnings list
 
