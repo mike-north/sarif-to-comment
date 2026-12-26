@@ -9,11 +9,13 @@
  * are never repeated on each finding.
  *
  * Severity belongs only to a result that makes a claim (SARIF `kind` "fail").
- * For any other kind SARIF's level is "none", and no emoji is shown.
+ * For any other kind SARIF's level is "none", and no emoji is shown. A
+ * "review" result, which points at something without claiming a problem, says
+ * so in words instead.
  *
  * Rendering:
  *
- *   title    = [ severity " " ] rule
+ *   title    = [ severity " " | "**Needs a look:** " ] rule      (the words for kind "review")
  *   severity = "❌" (error) | "⚠️" (warning) | "ℹ️" (note)
  *   rule     = "[" code span of ruleId "](" help URL ")" | code span of ruleId
  *
@@ -65,8 +67,8 @@ export function severityEmoji(level: SeverityLevel, kind: ResultKind): string | 
 
 /** The title line of one finding (see the module documentation). */
 export function renderRuleTitle({ ruleId, level, kind, helpUrl }: IRuleTitle): string {
-  const emoji = severityEmoji(level, kind);
+  const lead = kind === 'review' ? '**Needs a look:**' : severityEmoji(level, kind);
   const name = codeSpan(ruleId);
   const destination = helpUrl === undefined ? undefined : webLinkDestination(helpUrl);
-  return `${emoji === undefined ? '' : `${emoji} `}${destination === undefined ? name : `[${name}](${destination})`}`;
+  return `${lead === undefined ? '' : `${lead} `}${destination === undefined ? name : `[${name}](${destination})`}`;
 }

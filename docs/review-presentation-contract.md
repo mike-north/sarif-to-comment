@@ -154,11 +154,15 @@ These components exist and are tested, but preparation does not compose them yet
 
 | Component | Source | Shows |
 | --- | --- | --- |
-| Rule title | `rule-title.cts` | A severity emoji (❌ error, ⚠️ warning, ℹ️ note), then the rule id as code, linked to the rule's help when that is an absolute http(s) address. Only a result of kind `fail` has a severity. |
+| Rule title | `rule-title.cts` | A severity emoji (❌ error, ⚠️ warning, ℹ️ note), then the rule id as code, linked to the rule's help when that is an absolute http(s) address. Only a result of kind `fail` has a severity; one of kind `review` leads with "Needs a look:" instead. |
+| Kind counts | `kind-counts.cts` | How many `pass`, `informational` and `notApplicable` results are not shown as comments. |
+| Suppression note | `suppression-note.cts` | The status and justification of a suppression that is under review or rejected, on a finding that is therefore still shown. |
 | Trust signals | `trust-signals.cts` | Only what departs from the ordinary: a low, high or critical rank, medium or low precision, or low confidence. An absent value is omitted, and SARIF's rank of -1 is absent, not low. |
 | Disclosure | `disclosure.cts` | A one-line summary with the detail collapsed behind it. The next three use it. |
 | Code flow | `code-flow.cts` | Numbered steps with their kinds. Essential and important steps show their code as a permalink on its own line; unimportant steps link to it. |
 | Stack | `stack.cts` | A numbered outline of linked function calls, without code. |
 | Graph | `graph.cts` | A Mermaid flowchart. A traversal highlights its edges and is followed by the walk and its state. |
+
+A finding section can also label its quote with the source's stated language (`language` of `QuotedSource`), once preparation supplies it. A language that is not a plain name, or is `suggestion` or `mermaid`, is ignored.
 
 `graphProblem` says why a graph cannot be drawn (repeated ids, or an edge or traversal that names something the graph lacks). A caller checks it before rendering, since `renderGraph` throws for such a graph.

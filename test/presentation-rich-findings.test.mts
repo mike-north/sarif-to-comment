@@ -18,12 +18,15 @@ import { before, describe, test } from 'node:test';
 
 import { renderCodeFlow } from '../dist/presentation/code-flow.cjs';
 import type { ICodeFlowStep, ISourceReference } from '../dist/presentation/code-flow.cjs';
+import { renderFindingSection } from '../dist/presentation/finding.cjs';
+import { renderKindCounts } from '../dist/presentation/kind-counts.cjs';
 import { renderDisclosure } from '../dist/presentation/disclosure.cjs';
 import { graphProblem, renderGraph } from '../dist/presentation/graph.cjs';
 import type { IGraph } from '../dist/presentation/graph.cjs';
 import { fenceProblem, loadMarkdownParser, unbalancedHtml } from '../dist/presentation/markdown-tree.cjs';
 import { renderRuleTitle } from '../dist/presentation/rule-title.cjs';
 import { renderStack } from '../dist/presentation/stack.cjs';
+import { renderSuppressionNote } from '../dist/presentation/suppression-note.cjs';
 import { rankBucket, renderTrustSignals } from '../dist/presentation/trust-signals.cjs';
 
 const PERMALINK = 'https://github.com/o/r/blob/0123456789012345678901234567890123456789/src/a.ts?plain=1#L3-L5';
@@ -49,7 +52,8 @@ describe('rule title', () => {
   });
 
   test('a result that makes no claim shows no severity, even when a level is present', () => {
-    assert.equal(renderRuleTitle({ ...base, kind: 'review' }), '`no-unused-vars`');
+    assert.equal(renderRuleTitle({ ...base, kind: 'review' }), '**Needs a look:** `no-unused-vars`');
+    assert.equal(renderRuleTitle({ ...base, kind: 'open' }), '`no-unused-vars`');
   });
 
   test('help that is not an absolute web address is not linked', () => {
@@ -91,6 +95,30 @@ describe('trust signals', () => {
   test('a caller can move the thresholds', () => {
     const thresholds = { rank: [10, 20, 30], cautionBelow: 0.9 } as const;
     assert.equal(renderTrustSignals({ rank: 25, confidence: 0.8 }, thresholds), '**Do this first** · This one is a guess, look carefully');
+  });
+});
+
+describe('kind counts', () => {
+  test('only kinds that occurred are counted, and none at all is silent', () => {
+    assert.equal(renderKindCounts({ pass: 12, informational: 1, notApplicable: 3 }), '**Not shown as comments:** 12 passed, 1 informational, 3 not applicable');
+    assert.equal(renderKindCounts({ pass: 0, informational: 1, notApplicable: 0 }), '**Not shown as comments:** 1 informational');
+    assert.equal(renderKindCounts({ pass: 0, informational: 0, notApplicable: 0 }), undefined);
+  });
+});
+
+describe('suppression note', () => {
+  test('an unsettled suppression states its status and justification', () => {
+    assert.equal(renderSuppressionNote({ status: 'underReview', justification: 'Legacy *code*' }), '**Suppression under review:** Legacy \\*code\\*');
+    assert.equal(renderSuppressionNote({ status: 'rejected', justification: undefined }), '**Suppression rejected**');
+  });
+});
+
+describe('quoted source language', () => {
+  const quote = (language: string): string => renderFindingSection('F', { path: 'a.ts', commit: '0'.repeat(40), url: PERMALINK, lines: { startLine: 3, endLine: 3, text: 'x', language } });
+
+  test('a stated language labels the quote, but can never make it a suggestion or a diagram', () => {
+    assert.match(quote('typescript'), /\n\n```typescript\nx\n```\n/);
+    for (const language of ['suggestion', 'Suggestion', 'mermaid', 'a b', '`']) assert.match(quote(language), /\n\n```\nx\n```\n/);
   });
 });
 
