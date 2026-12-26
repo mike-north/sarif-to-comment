@@ -18,7 +18,12 @@ import type {
   IPublishedComment,
 } from '../dist/assess-findings.cjs';
 
-const POLICY: IAssessmentPolicy = { ...PROVISIONAL_POLICY, silentFindings: 'ignore', pullRequestBypass: 'published-before' };
+const POLICY: IAssessmentPolicy = {
+  ...PROVISIONAL_POLICY,
+  authorAcknowledgment: 'accept',
+  acknowledgedChanges: 'unaffected',
+  pullRequestBypass: 'published-before',
+};
 const THREAD = 100;
 
 const PRESENT = { disposition: 'present' } as const;
@@ -28,7 +33,8 @@ const REVIEW: IAssessedFinding = { key: 'review', kind: 'review', level: 'none',
 
 function assess(input: Partial<IAssessFindingsInput>): IAssessment {
   return assessFindings({
-    findings: [], groups: [], comments: [], published: [], trustedAuthors: new Set(['dev']), policy: POLICY, ...input,
+    findings: [], groups: [], comments: [], published: [], pullRequestAuthor: 'author',
+    trustedAuthors: new Set(['dev', 'author']), policy: POLICY, ...input,
   });
 }
 
@@ -90,6 +96,14 @@ describe('acknowledgment', () => {
       findings: [ERROR], published: [published({ findings: ['error'] })], comments: [reply('/inspected')],
     });
     assert.equal(result.outcome, 'fail');
+  });
+
+  test('the caller decides whether the pull request author may give it', () => {
+    const input = { findings: [REVIEW], comments: [conversation('/inspected review', { author: 'author' })] };
+    assert.equal(assess(input).outcome, 'pass');
+    const refused = assess({ ...input, policy: { ...POLICY, authorAcknowledgment: 'refuse' } });
+    assert.equal(refused.outcome, 'fail');
+    assert.deepEqual(refused.ignoredCommands, [{ commentId: 1, reason: 'own-pull-request' }]);
   });
 
   for (const body of ['Use /inspected review', ' /inspected review', '> /inspected review', '/inspected-review review']) {
@@ -167,12 +181,26 @@ describe('atomic groups', () => {
     });
   }
 
-  test('a member marked as applied by hand counts as applied', () => {
-    const result = assess({
+  /** The status of a half-applied group after `body` in the thread of its other change, offered for `finding`. */
+  function statusAfter(
+    body: string, finding: IAssessedFinding, acknowledgedChanges: IAssessmentPolicy['acknowledgedChanges'],
+  ): string | undefined {
+    return assess({
+      findings: [finding],
       groups: [group(['applied', 'not-applied'])],
-      published: [published({ members: [{ groupId: 'g', memberId: '1' }] })],
-      comments: [reply('/applied-by-hand')],
-    });
-    assert.equal(result.groups[0]?.status, 'complete');
+      published: [published({ findings: finding.key === null ? [] : [finding.key], members: [{ groupId: 'g', memberId: '1' }] })],
+      comments: [reply(body)],
+      policy: { ...POLICY, acknowledgedChanges },
+    }).groups[0]?.status;
+  }
+
+  test('a member marked as applied by hand counts as applied', () => {
+    assert.equal(statusAfter('/applied-by-hand', ERROR, 'unaffected'), 'complete');
+  });
+
+  test('the caller decides whether acknowledging settles a member, but never one offered for an error', () => {
+    assert.equal(statusAfter('/inspected', WARNING, 'unaffected'), 'partial');
+    assert.equal(statusAfter('/inspected', WARNING, 'settled'), 'complete');
+    assert.equal(statusAfter('/inspected', ERROR, 'settled'), 'partial');
   });
 });
