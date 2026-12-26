@@ -12,7 +12,7 @@
  * - Worst wins. The check reports the most severe outcome of any finding or
  *   atomic group.
  * - Resolution. An error fails and a warning warns while the finding is
- *   present; a fixed finding is absent from the fresh analysis. An absent
+ *   present; a fixed finding is missing from the fresh analysis. A missing
  *   finding is therefore read as fixed, which holds only for a complete
  *   analysis; completeness is the caller's responsibility.
  * - Acknowledgment. A `review` finding fails until someone says they
@@ -23,28 +23,34 @@
  *   finding keeps its own outcome, and everything bypassed is listed.
  *
  * A command counts only as the very first characters of a comment, so
- * mentioning or quoting one does nothing. Questions the design leaves open
- * are members of IAssessmentPolicy rather than choices buried here.
+ * mentioning or quoting one does nothing.
+ *
+ * Whether a finding is new, suppressed or known debt is decided before it
+ * gets here. A finding whose disposition is undecided cannot be passed in:
+ * the caller has to resolve it first.
+ *
+ * Nothing in the package calls this module yet.
  */
 
 /** What the check, a finding or a group reports. */
 export type AssessmentOutcome = 'pass' | 'warn' | 'fail';
 
-/** One entry of a SARIF result's `suppressions`. */
-export interface IAssessedSuppression {
-  readonly kind: 'inSource' | 'external';
-  /** Absent means accepted, as in SARIF. */
-  readonly status?: 'accepted' | 'underReview' | 'rejected';
-}
+/** How the finding is routed; debt never affects the check. */
+export type AssessedDisposition =
+  | { readonly disposition: 'present' }
+  | { readonly disposition: 'silent'; readonly reason: 'absent' | 'unchanged' | 'suppressed-in-source' }
+  | { readonly disposition: 'debt' };
 
 /** A SARIF result with its effective kind and level already resolved. */
 export interface IAssessedFinding {
-  /** The finding's fingerprint: the same on every pass over this pull request. */
-  readonly id: string;
+  /**
+   * Names the same finding on every pass over this pull request. Null when
+   * nothing does: no comment can then acknowledge or bypass it by itself.
+   */
+  readonly key: string | null;
   readonly kind: 'fail' | 'review' | 'open' | 'pass' | 'informational' | 'notApplicable';
   readonly level: 'error' | 'warning' | 'note' | 'none';
-  readonly baselineState?: 'new' | 'unchanged' | 'updated' | 'absent';
-  readonly suppressions?: readonly IAssessedSuppression[];
+  readonly routing: AssessedDisposition;
 }
 
 /** One change of an atomic group; `unknown` when it could not be verified. */
@@ -67,16 +73,20 @@ export interface IAssessedComment {
   readonly id: number;
   /** Null when the account no longer exists. */
   readonly author: string | null;
-  /** GitHub's `author_association`, such as `MEMBER`. */
-  readonly authorAssociation: string;
   readonly body: string;
+  /** As GitHub gives it: UTC, ISO 8601, to the second. */
+  readonly createdAt: string;
   readonly url: string;
   /** The thread's first comment, for a reply to an inline comment. */
   readonly inReplyTo: number | null;
 }
 
-/** What a published inline comment presents. */
-export interface IReviewThread {
+/** What a comment this tool published presents. */
+export interface IPublishedComment {
+  readonly kind: IAssessedComment['kind'];
+  readonly id: number;
+  readonly createdAt: string;
+  /** The keys of its findings. */
   readonly findings: readonly string[];
   readonly members: readonly { readonly groupId: string; readonly memberId: string }[];
 }
@@ -90,26 +100,22 @@ export interface IAssessmentCommands {
 
 /** The choices the assessment does not make itself. */
 export interface IAssessmentPolicy {
-  readonly commands: IAssessmentCommands;
-  /** The author associations whose commands count. */
-  readonly trustedAssociations: readonly string[];
+  /** Whether unchanged and suppressed findings affect the check. */
+  readonly silentFindings: 'assess' | 'ignore';
   /**
-   * Whether a finding the pull request touched is treated as `new` (leave it
-   * better than you found it) or as `unchanged` (stay narrow). There is no
-   * right answer in general, so the caller always chooses.
+   * Whether a bypass of the whole pull request also covers what appears
+   * later, or only what had been published when it was written.
    */
-  readonly updatedFindings: 'new' | 'unchanged';
-  readonly unchangedFindings: 'assess' | 'ignore';
+  readonly pullRequestBypass: 'includes-later' | 'published-before';
+  readonly commands: IAssessmentCommands;
   readonly openFindings: AssessmentOutcome;
   /** For a group with no member seen applied and one that is unknown. */
   readonly unverifiedGroups: AssessmentOutcome;
 }
 
-/** Provisional answers to questions the design leaves open. */
-export const PROVISIONAL_POLICY: Omit<IAssessmentPolicy, 'updatedFindings'> = {
+/** Provisional answers to smaller open questions; the others have no default. */
+export const PROVISIONAL_POLICY: Omit<IAssessmentPolicy, 'silentFindings' | 'pullRequestBypass'> = {
   commands: { acknowledge: '/inspected', appliedByHand: '/applied-by-hand', bypass: 'BYPASS_SARIF_REVIEW' },
-  trustedAssociations: ['OWNER', 'MEMBER', 'COLLABORATOR'],
-  unchangedFindings: 'ignore',
   openFindings: 'warn',
   unverifiedGroups: 'warn',
 };
@@ -117,14 +123,14 @@ export const PROVISIONAL_POLICY: Omit<IAssessmentPolicy, 'updatedFindings'> = {
 /** A comment whose command was accepted. */
 export interface IAssessmentSignal {
   readonly commentId: number;
-  readonly author: string | null;
+  readonly author: string;
   readonly url: string;
 }
 
-/** An accepted bypass; `thread` is null when it covers the whole pull request. */
+/** An accepted bypass. */
 export interface IAssessmentBypass extends IAssessmentSignal {
   readonly reason: string;
-  readonly thread: IReviewThread | null;
+  readonly scope: 'thread' | 'pull-request';
 }
 
 /** A command that had no effect, and why. */
@@ -169,15 +175,22 @@ export interface IAssessFindingsInput {
   readonly findings: readonly IAssessedFinding[];
   readonly groups: readonly IAtomicGroup[];
   readonly comments: readonly IAssessedComment[];
-  /** What each published inline comment presents, by comment id. */
-  readonly threads: ReadonlyMap<number, IReviewThread>;
+  readonly published: readonly IPublishedComment[];
+  /** The logins whose commands count. */
+  readonly trustedAuthors: ReadonlySet<string>;
   readonly policy: IAssessmentPolicy;
+}
+
+/** A bypass with the published comments it reaches; null when it reaches everything. */
+interface IBypassReach {
+  readonly bypass: IAssessmentBypass;
+  readonly reach: readonly IPublishedComment[] | null;
 }
 
 interface ISignals {
   readonly acknowledged: ReadonlyMap<string, IAssessmentSignal>;
   readonly appliedByHand: ReadonlySet<string>;
-  readonly bypasses: readonly IAssessmentBypass[];
+  readonly bypasses: readonly IBypassReach[];
   readonly ignored: readonly IIgnoredCommand[];
 }
 
@@ -210,19 +223,21 @@ function parseCommand(
   }
 }
 
-function readSignals({ comments, threads, policy }: IAssessFindingsInput): ISignals {
+function readSignals({ comments, published, trustedAuthors, policy }: IAssessFindingsInput): ISignals {
+  const threads = new Map(published.filter(({ kind }) => kind === 'inline').map((comment) => [comment.id, comment]));
   const acknowledged = new Map<string, IAssessmentSignal>();
   const appliedByHand = new Set<string>();
-  const bypasses: IAssessmentBypass[] = [];
+  const bypasses: IBypassReach[] = [];
   const ignored: IIgnoredCommand[] = [];
 
   for (const comment of comments) {
     const command = parseCommand(comment.body, policy.commands);
     if (command === null) continue;
+    const { author } = comment;
     const ignore = (reason: IIgnoredCommand['reason']): void => {
       ignored.push({ commentId: comment.id, reason });
     };
-    if (!policy.trustedAssociations.includes(comment.authorAssociation)) {
+    if (author === null || !trustedAuthors.has(author)) {
       ignore('untrusted-author');
       continue;
     }
@@ -232,14 +247,14 @@ function readSignals({ comments, threads, policy }: IAssessFindingsInput): ISign
       ignore('unknown-thread');
       continue;
     }
-    const signal: IAssessmentSignal = { commentId: comment.id, author: comment.author, url: comment.url };
+    const signal: IAssessmentSignal = { commentId: comment.id, author, url: comment.url };
 
     switch (command.name) {
       case 'acknowledge': {
-        const ids = thread === null ? command.text.split(/\s+/).filter((id) => id !== '') : thread.findings;
-        if (ids.length === 0) ignore('names-no-finding');
-        for (const id of ids) {
-          if (!acknowledged.has(id)) acknowledged.set(id, signal);
+        const keys = thread === null ? command.text.split(/\s+/).filter((key) => key !== '') : thread.findings;
+        if (keys.length === 0) ignore('names-no-finding');
+        for (const key of keys) {
+          if (!acknowledged.has(key)) acknowledged.set(key, signal);
         }
         break;
       }
@@ -250,26 +265,29 @@ function readSignals({ comments, threads, policy }: IAssessFindingsInput): ISign
         break;
       }
       case 'bypass':
-        if (command.text === '') ignore('missing-reason');
-        else bypasses.push({ ...signal, reason: command.text, thread });
+        if (command.text === '') {
+          ignore('missing-reason');
+        } else if (thread !== null) {
+          bypasses.push({ bypass: { ...signal, reason: command.text, scope: 'thread' }, reach: [thread] });
+        } else {
+          bypasses.push({
+            bypass: { ...signal, reason: command.text, scope: 'pull-request' },
+            reach: policy.pullRequestBypass === 'includes-later'
+              ? null
+              // GitHub's timestamps share one fixed-width UTC form, so they compare as text.
+              : published.filter(({ createdAt }) => createdAt <= comment.createdAt),
+          });
+        }
         break;
     }
   }
   return { acknowledged, appliedByHand, bypasses, ignored };
 }
 
-function isSuppressed({ suppressions = [] }: IAssessedFinding): boolean {
-  return suppressions.length > 0 && suppressions.every(({ status = 'accepted' }) => status === 'accepted');
-}
-
-function isOutOfScope({ baselineState }: IAssessedFinding, policy: IAssessmentPolicy): boolean {
-  if (baselineState === 'absent') return true;
-  const state = baselineState === 'updated' ? policy.updatedFindings : baselineState;
-  return state === 'unchanged' && policy.unchangedFindings === 'ignore';
-}
-
 function findingOutcome(finding: IAssessedFinding, acknowledged: boolean, policy: IAssessmentPolicy): AssessmentOutcome {
-  if (isSuppressed(finding) || isOutOfScope(finding, policy)) return 'pass';
+  const { routing } = finding;
+  if (routing.disposition === 'debt') return 'pass';
+  if (routing.disposition === 'silent' && (routing.reason === 'absent' || policy.silentFindings === 'ignore')) return 'pass';
   switch (finding.kind) {
     case 'fail':
       if (finding.level === 'error') return 'fail';
@@ -306,19 +324,27 @@ function groupOutcome(status: AtomicGroupStatus, policy: IAssessmentPolicy): Ass
   }
 }
 
+/** The bypasses that reach a published comment presenting the item. */
+function bypassesOf(
+  bypasses: readonly IBypassReach[], presents: (comment: IPublishedComment) => boolean,
+): readonly IAssessmentBypass[] {
+  return bypasses.filter(({ reach }) => reach === null || reach.some(presents)).map(({ bypass }) => bypass);
+}
+
 /** Assesses one pass over a pull request (see the module documentation). */
 export function assessFindings(input: IAssessFindingsInput): IAssessment {
   const { policy } = input;
   const signals = readSignals(input);
 
   const findings = input.findings.map((finding): IFindingAssessment => {
-    const acknowledgedBy = signals.acknowledged.get(finding.id) ?? null;
+    const { key } = finding;
+    const acknowledgedBy = key === null ? null : signals.acknowledged.get(key) ?? null;
     return {
       kind: 'finding',
       finding,
       outcome: findingOutcome(finding, acknowledgedBy !== null, policy),
       acknowledgedBy,
-      bypasses: signals.bypasses.filter(({ thread }) => thread === null || thread.findings.includes(finding.id)),
+      bypasses: bypassesOf(signals.bypasses, (comment) => key !== null && comment.findings.includes(key)),
     };
   });
   const groups = input.groups.map((group): IGroupAssessment => {
@@ -328,9 +354,7 @@ export function assessFindings(input: IAssessFindingsInput): IAssessment {
       group,
       status,
       outcome: groupOutcome(status, policy),
-      bypasses: signals.bypasses.filter(
-        ({ thread }) => thread === null || thread.members.some(({ groupId }) => groupId === group.id),
-      ),
+      bypasses: bypassesOf(signals.bypasses, (comment) => comment.members.some(({ groupId }) => groupId === group.id)),
     };
   });
 
