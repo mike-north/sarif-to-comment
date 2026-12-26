@@ -1,0 +1,135 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "properties": {
+    "synthetic": true
+  },
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "synthetic-lint",
+          "version": "1.0.0",
+          "rules": [
+            {
+              "id": "example-rule",
+              "helpUri": "https://example.com/synthetic/example-rule",
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "synthetic-lint/src"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/acme/storefront",
+          "revisionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "baselineGuid": "00000000-0000-4000-8000-000000000001",
+      "results": [
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Baseline state new"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 3,
+                  "startColumn": 28,
+                  "endColumn": 39,
+                  "snippet": {
+                    "text": "prices: any"
+                  }
+                }
+              }
+            }
+          ],
+          "baselineState": "new"
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Baseline state unchanged"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 4,
+                  "startColumn": 3,
+                  "endColumn": 17,
+                  "snippet": {
+                    "text": "let total: any"
+                  }
+                }
+              }
+            }
+          ],
+          "baselineState": "unchanged"
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Baseline state updated"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 5,
+                  "startColumn": 8,
+                  "endColumn": 29,
+                  "snippet": {
+                    "text": "const price of prices"
+                  }
+                }
+              }
+            }
+          ],
+          "baselineState": "updated"
+        },
+        {
+          "ruleId": "example-rule",
+          "message": {
+            "text": "Baseline state absent"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 6,
+                  "startColumn": 3,
+                  "endColumn": 15,
+                  "snippet": {
+                    "text": "return total"
+                  }
+                }
+              }
+            }
+          ],
+          "baselineState": "absent"
+        }
+      ]
+    }
+  ]
+}

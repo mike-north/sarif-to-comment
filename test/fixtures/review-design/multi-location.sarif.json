@@ -1,0 +1,76 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "properties": {
+    "synthetic": true
+  },
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "synthetic-lint",
+          "version": "1.0.0",
+          "rules": [
+            {
+              "id": "duplicate-code",
+              "helpUri": "https://example.com/synthetic/duplicate-code",
+              "defaultConfiguration": {
+                "level": "warning"
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "synthetic-lint/src"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/acme/storefront",
+          "revisionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "results": [
+        {
+          "ruleId": "duplicate-code",
+          "message": {
+            "text": "These functions are identical so keep one"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/names.ts"
+                },
+                "region": {
+                  "startLine": 3,
+                  "startColumn": 3,
+                  "endColumn": 57,
+                  "snippet": {
+                    "text": "return text.trim().toLowerCase().replaceAll(' ', '-');"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/titles.ts"
+                },
+                "region": {
+                  "startLine": 3,
+                  "startColumn": 3,
+                  "endColumn": 57,
+                  "snippet": {
+                    "text": "return text.trim().toLowerCase().replaceAll(' ', '-');"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

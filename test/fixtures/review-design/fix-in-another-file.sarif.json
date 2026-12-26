@@ -1,0 +1,87 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "properties": {
+    "synthetic": true
+  },
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "synthetic-lint",
+          "version": "1.0.0",
+          "rules": [
+            {
+              "id": "no-implicit-any",
+              "helpUri": "https://example.com/synthetic/no-implicit-any",
+              "defaultConfiguration": {
+                "level": "error"
+              }
+            }
+          ]
+        }
+      },
+      "automationDetails": {
+        "id": "synthetic-lint/src"
+      },
+      "versionControlProvenance": [
+        {
+          "repositoryUri": "https://github.com/acme/storefront",
+          "revisionId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "columnKind": "utf16CodeUnits",
+      "results": [
+        {
+          "ruleId": "no-implicit-any",
+          "message": {
+            "text": "The parameter of query is implicitly any"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/orders.ts"
+                },
+                "region": {
+                  "startLine": 11,
+                  "startColumn": 10,
+                  "endColumn": 20,
+                  "snippet": {
+                    "text": "query(sql)"
+                  }
+                }
+              }
+            }
+          ],
+          "fixes": [
+            {
+              "description": {
+                "text": "Annotate the declaration"
+              },
+              "artifactChanges": [
+                {
+                  "artifactLocation": {
+                    "uri": "src/db.ts"
+                  },
+                  "replacements": [
+                    {
+                      "deletedRegion": {
+                        "startLine": 1,
+                        "startColumn": 23,
+                        "endColumn": 26
+                      },
+                      "insertedContent": {
+                        "text": "sql: string"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
