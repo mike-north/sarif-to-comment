@@ -61,12 +61,12 @@ function fakeReads(listings: IFakeListings = {}, heads: readonly string[] = [HEA
   ]);
   let headReads = 0;
   return {
-    readHeadCommit: (pullNumber) => {
+    readPullRequest: (pullNumber) => {
       assert.equal(pullNumber, 7);
       const head = heads[Math.min(headReads, heads.length - 1)];
       headReads += 1;
       assert.ok(head !== undefined, 'the fake has a head');
-      return Promise.resolve(head);
+      return Promise.resolve({ headCommit: head, author: 'author' });
     },
     listAll: (suffix) => {
       const items = bySuffix.get(suffix);
@@ -91,6 +91,7 @@ describe('readPullRequestState', () => {
     const state = await readPullRequestState(7, fakeReads({ conversation: [CONVERSATION], reviews: [REVIEW], inline: [REPLY, INLINE] }));
     assert.equal(state.pullNumber, 7);
     assert.equal(state.headCommit, HEAD);
+    assert.equal(state.author, 'author');
     assert.deepEqual(state.comments, [
       {
         kind: 'review', id: 20, author: 'review-bot', authorType: 'Bot', authorAssociation: 'NONE', body: 'Two findings.',
