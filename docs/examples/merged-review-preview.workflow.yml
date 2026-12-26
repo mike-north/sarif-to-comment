@@ -1,0 +1,140 @@
+# EXAMPLE ONLY: this file is documentation, not an active workflow.
+#
+# GitHub runs workflows only from .github/workflows/ in a repository, so this
+# copy under docs/examples/ never runs. It also uses `merge` and `preview`,
+# which are proposed and not in any release yet
+# (docs/merge-preview-assess-contract.md). Read
+# docs/examples/merged-review-preview.md before copying it.
+#
+# What it does: runs an analyzer once per slice of the code, merges the SARIF
+# files into one, and shows the planned review on the run's summary page. It
+# posts nothing to the pull request and needs no secret, so it also works for
+# pull requests from forks.
+name: Preview the merged review
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merged-review-preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    strategy:
+      # One failed analyzer must not stop the others: the merge reports it.
+      fail-fast: false
+      matrix:
+        include:
+          - slice: app
+            directory: src
+          - slice: tests
+            directory: test
+    runs-on: ubuntu-latest
+    steps:
+      # The pull request's own head, not GitHub's test merge commit: line
+      # numbers in the SARIF must be those of the reviewed commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - run: npm ci
+
+      # ESLint exits 1 when it finds problems, which is not a failure here.
+      # Any other status is. @microsoft/eslint-formatter-sarif must be one of
+      # the project's own dev dependencies.
+      - name: Run ESLint
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+        run: >-
+          npx --no-install eslint "$DIRECTORY"
+          --format @microsoft/eslint-formatter-sarif
+          --output-file raw.sarif
+          || [ $? -eq 1 ]
+
+      # The merge needs to know which commit each run is about, and a stable
+      # name that tells the two ESLint runs apart. ESLint's formatter records
+      # neither, so the producing job does.
+      - name: Record the reviewed commit and the slice
+        env:
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVIEWED_COMMIT: ${{ github.event.pull_request.head.sha }}
+          SLICE: ${{ matrix.slice }}
+        run: |
+          jq '.runs[] |= (
+                .automationDetails.id = env.SLICE + "/"
+                | .versionControlProvenance = [{
+                    repositoryUri: env.REPOSITORY_URL,
+                    revisionId: env.REVIEWED_COMMIT
+                  }]
+              )' raw.sarif > "eslint-$SLICE.sarif"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarif-${{ matrix.slice }}
+          path: eslint-${{ matrix.slice }}.sarif
+
+  preview:
+    needs: analyze
+    # Show what there is even when an analyzer failed; the merge step fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      # Only read as Git objects. It sits in its own directory so that npx,
+      # which runs beside it, never reads the pull request's .npmrc or
+      # node_modules. fetch-depth: 0 is needed to find the merge base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: source
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sarif-*
+          path: sarif
+          merge-multiple: true
+
+      # Writes merged.sarif from whatever arrived, then fails if a slice is
+      # missing, so a partial review never looks complete.
+      - name: Merge the SARIF files
+        run: >-
+          npx --yes sarif-to-comment@0.4.0 merge
+          --sarif sarif/*.sarif
+          --expect ESLint:app/
+          --expect ESLint:tests/
+          --output merged.sarif
+
+      # The analyze job's checkout was at GITHUB_WORKSPACE, so that is the
+      # root of the absolute file: URIs ESLint wrote.
+      - name: Show the planned review
+        if: ${{ !cancelled() && hashFiles('merged.sarif') != '' }}
+        env:
+          PULL: ${{ github.event.pull_request.number }}
+          REVIEWED_COMMIT: ${{ github.event.pull_request.head.sha }}
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha }}
+        run: >-
+          npx --yes sarif-to-comment@0.4.0 preview
+          --sarif merged.sarif
+          --repo "$GITHUB_REPOSITORY"
+          --pull "$PULL"
+          --commit "$REVIEWED_COMMIT"
+          --base "$BASE_COMMIT"
+          --worktree source
+          --source-root "file://$GITHUB_WORKSPACE/"
+          >> "$GITHUB_STEP_SUMMARY"

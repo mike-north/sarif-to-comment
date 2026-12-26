@@ -450,4 +450,4 @@ async function diffHunks(repo: IGitRepository, oldOid: string, newOid: string): 
   return hunks;
 }
 
-export { MODE, blobSizes, diffHunks, openRepository, readBlobs, readIndexSnapshot, readTree };
+export { MODE, blobSizes, diffHunks, gitOutput, openRepository, readBlobs, readIndexSnapshot, readTree };
