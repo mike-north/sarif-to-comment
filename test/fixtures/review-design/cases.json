@@ -1,5 +1,5 @@
 {
-  "description": "SYNTHETIC. The review each SARIF file should produce under the SARIF review design. `inline`: one comment at that line. `body`: text the review body shows for that result. `sites`: every location of one finding. `updatedPolicy`: the outcome for the updated result under each caller choice. `silent`: not shown. `check`: the status check before any acknowledgment or bypass. `open`: the design does not settle it, so nothing asserts it. `blockedToday`: a diagnostic that refuses the document today.",
+  "description": "SYNTHETIC. The review each SARIF file should produce under the SARIF review design. `inline`: one comment at that line. `body`: text the review body shows for that result. `sites`: every location of one finding. `updatedPolicy`: the outcome for the updated result under each caller choice. `silent`: not shown. `check`: the status check before any acknowledgment or bypass. `open`: the design does not settle it, so nothing asserts it. `routing`: the case needs findings routed by baseline state and suppressions, with this option. `blockedToday`: a diagnostic that refuses the document today.",
   "cases": [
     {
       "name": "multi-location",
@@ -116,7 +116,7 @@
           "design": "open: #9 follow-up"
         }
       ],
-      "blockedToday": "suppressed-result-unsupported"
+      "routing": {}
     },
     {
       "name": "result-kinds",
@@ -243,7 +243,7 @@
         "boy-scout": "like new: a comment",
         "narrow": "like unchanged: silent"
       },
-      "blockedToday": "baseline-absent-unsupported"
+      "routing": { "updated": "as-new" }
     },
     {
       "name": "rich-content",

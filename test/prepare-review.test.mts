@@ -1785,6 +1785,77 @@ describe('regression: a failed analysis is never presented as a complete review 
   });
 });
 
+describe('findings are routed by baseline state and suppressions when asked', () => {
+  const ROUTED = { options: { routing: {} } };
+  const external = (extra: object = {}) => ({ kind: 'external', status: 'accepted', justification: 'grandfathered <b>', ...extra });
+
+  test('without the option, a suppression still blocks', async () => {
+    const { outcome } = await prepare(sarifLog([result('old', undefined, { suppressions: [external()] })]));
+    assertBlocked(outcome, [['suppressed-result-unsupported', '/runs/0/results/0']]);
+  });
+
+  test('silent findings are left out and counted in one note', async () => {
+    const { outcome } = await prepare(sarifLog([
+      result('gone', undefined, { baselineState: 'absent' }), result('shown', undefined, { baselineState: 'new' }),
+      result('same', undefined, { baselineState: 'unchanged' }), result('also same', undefined, { baselineState: 'unchanged' }),
+      result('directive', undefined, { suppressions: [{ kind: 'inSource' }] }),
+    ]), ROUTED);
+    assertReady(outcome);
+    assert.deepEqual(outcome.review.comments, []);
+    assert.match(outcome.review.body, /shown/);
+    assert.doesNotMatch(outcome.review.body, /gone|same|directive/);
+    assert.deepEqual(outcome.evidence.map((e) => e.pointer), ['/runs/0/results/1']);
+    assert.deepEqual(outcome.warnings.map((w) => [w.severity, w.code, w.message]), [['note', 'findings-not-shown',
+      'The review leaves out 4 findings: 1 no longer present, 2 unchanged, 1 suppressed in the source.']]);
+  });
+
+  test('known debt shares the last section, with literal justifications, and offers no fix', async () => {
+    const fixes = [{ artifactChanges: [{ artifactLocation: { uri: 'src/app.js' }, replacements: [{ deletedRegion: { startLine: 6 }, insertedContent: { text: 'x' } }] }] }];
+    const { outcome } = await prepare(sarifLog([
+      result('old', undefined, { suppressions: [external()], fixes }), result('shown'), result('older', undefined, { suppressions: [{ kind: 'external' }] }),
+    ]), ROUTED);
+    assertReady(outcome);
+    const sections = outcome.review.body.split(SEP);
+    assert.equal(sections.length, 2);
+    assert.ok(sections[0]?.startsWith('shown'));
+    assert.ok(sections[1]?.startsWith('**Known debt:** these findings have an accepted exception. They are listed for information.\n\n'
+      + '- **Accepted exception:** grandfathered \\<b\\>\n\n  old\n\n'), sections[1]);
+    assert.ok(sections[1]?.includes('\n- **Accepted exception**\n\n  older'));
+    assert.deepEqual(outcome.evidence.map((e) => [e.pointer, dig(e, 'bodySectionIndex')]),
+      [['/runs/0/results/1', 0], ['/runs/0/results/0', 1], ['/runs/0/results/2', 1]]);
+  });
+
+  test('a suppression that was rejected or is under review is stated with the finding it does not suppress', async () => {
+    const { outcome } = await prepare(sarifLog([result('kept', undefined, { suppressions: [external({ status: 'rejected' }), { kind: 'inSource', status: 'underReview' }] })]), ROUTED);
+    assertReady(outcome);
+    assert.ok(outcome.review.body.startsWith('**Suppression rejected:** grandfathered \\<b\\>\n\n**Suppression under review**\n\nkept'), outcome.review.body);
+  });
+
+  test('an updated finding needs the caller\'s choice', async () => {
+    const log = sarifLog([result('touched', undefined, { baselineState: 'updated' })]);
+    const { outcome } = await prepare(log, ROUTED);
+    assertBlocked(outcome, [['finding-routing-undecided', '/runs/0/results/0']]);
+    for (const [updated, shown] of [['as-new', true], ['as-unchanged', false]] as const) {
+      const chosen = await prepare(log, { options: { routing: { updated } } });
+      assertReady(chosen.outcome);
+      assert.equal(chosen.outcome.review.body.includes('touched'), shown);
+    }
+    await assert.rejects(prepare(log, { options: { routing: { updated: 'maybe' } } }), TypeError);
+  });
+
+  test('a hold on a finding that is left out still blocks', async () => {
+    const { outcome } = await prepare(sarifLog([result('same', undefined, { baselineState: 'unchanged', properties: { sarifToComment: { approval: 'awaiting-approval' } } })]), ROUTED);
+    assertBlocked(outcome, [['approval-hold', '/runs/0/results/0']]);
+  });
+
+  test('a group never loses a change to routing', async () => {
+    const member = (text: string, extra: object = {}) => result(text, undefined, { properties: { sarifToComment: { suggestionGroup: 'g' } }, ...extra });
+    const { outcome } = await prepare(sarifLog([member('shown'), member('same', { baselineState: 'unchanged' })]), ROUTED);
+    assert.ok(outcome.status === 'blocked');
+    assert.ok(outcome.diagnostics.some((d) => d.code === 'suggestion-group-split' && d.location?.pointer === '/runs/0/results/1'), JSON.stringify(outcome.diagnostics));
+  });
+});
+
 describe('a merged review says what it lacks', () => {
   const failedRun = (name: string, text: string) => ({ tool: { driver: { name } }, columnKind: 'utf16CodeUnits', results: [],
     invocations: [{ executionSuccessful: false, toolExecutionNotifications: [{ level: 'error', message: { text } }] }] });

@@ -67,6 +67,7 @@ const { cases, composites } = expectType(loadJson('cases.json'), isShape({
     body: isArrayOf(isShape({ result: isString, shows: isString })),
     silent: isArrayOf(isString),
     open: isArrayOf(isOpenQuestion),
+    routing: isOptional(isShape({ updated: isOptional(isString) })),
     blockedToday: isOptional(isString),
   })),
   composites: isArrayOf(isShape({ name: isString, verdict: isString, statement: isString, open: isArrayOf(isOpenQuestion) })),
@@ -183,6 +184,7 @@ describe('review-design cases produce the expected review', () => {
           diff: { ...diff, files: diff.files.map((f) => ({ path: f.path, patch: f.patch.join('') })) },
         },
         readSource: (commit: string, file: string) => Promise.resolve(repository.snapshots[commit]?.[file]?.join('') ?? null),
+        ...(c.routing === undefined ? {} : { options: { routing: c.routing } }),
       });
       assert.ok(outcome.status === 'ready', JSON.stringify(outcome));
       const { body, comments } = outcome.review;

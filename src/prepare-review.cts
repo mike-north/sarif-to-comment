@@ -83,6 +83,15 @@
  *                                     // companion index after those it creates
  *                                     // (docs/companion-suggestion-pr-contract.md
  *                                     // §2.13)
+ *     routing?: { updated?: 'as-new' | 'as-unchanged' },
+ *                                     // route each finding by its baseline
+ *                                     // state and suppressions
+ *                                     // (src/finding-disposition.cts;
+ *                                     // docs/review-presentation-contract.md
+ *                                     // §5.2); without it, suppressions block
+ *                                     // and every baseline state but `absent`
+ *                                     // is presented. Not yet offered by any
+ *                                     // public operation.
  *     presentation?: { finding?, attribution?, alternatives?, fileAddition?,
  *       fileDeletion?, manualEdit?, lifecycleNote? } // callbacks returning the
  *                                     // Markdown of named components; each
@@ -105,7 +114,9 @@
  *     review: { commitId, body, comments: Comment[] },
  *       Comment: { path, side, line, startSide?, startLine?, body }
  *       (the preparedReview shape accepted by publication)
- *     evidence: Evidence[],   // one per SARIF result, in SARIF order
+ *     evidence: Evidence[],   // one per SARIF result, in SARIF order (with
+ *                             // `routing`, one per result shown, known debt
+ *                             // after the others)
  *     warnings: Diagnostic[], markdown: string,
  *     suggestions?: { companions, sections, lifecycleNote } }  // only when the plan
  *       // has companion pull requests: each companion's exact changes on the
@@ -344,6 +355,8 @@ import type AjvDraft04Module = require('ajv-draft-04');
 import type AjvFormatsModule = require('ajv-formats');
 import type { IExistingCompanion } from './existing-companions.cjs';
 import type { IReviewContext, ProposalChange } from './github.cjs';
+import { findingDisposition } from './finding-disposition.cjs';
+import type { IFindingSuppression, SilentReason, UndecidedReason, UpdatedFindingPolicy } from './finding-disposition.cjs';
 import { projectCompanion } from './companion-fidelity.cjs';
 import type { CompanionProjection, IProjectedEntry, IProjectionBasis, IProjectionTree, ProjectionLimit, UnfaithfulReason } from './companion-fidelity.cjs';
 import { diffHunks } from './three-way-merge.cjs';
@@ -374,12 +387,14 @@ import type { QuotedSource } from './presentation/finding.cjs';
 import type { GroupLabel } from './presentation/group-label.cjs';
 import { renderIncompleteNotice } from './presentation/incomplete-notice.cjs';
 import type { IAnalysisGap } from './presentation/incomplete-notice.cjs';
+import { renderKnownDebt } from './presentation/known-debt.cjs';
 import { renderLifecycleNote } from './presentation/lifecycle-note.cjs';
 import { manualEditBlock, manualEditDetails, manualEditLocation, renderManualEdit } from './presentation/manual-edit.cjs';
 import type { IManualEdit, IManualReplacement } from './presentation/manual-edit.cjs';
 import { renderManualGroup } from './presentation/manual-group.cjs';
 import type { IManualGroupPart } from './presentation/manual-group.cjs';
 import { renderNativeBatchGuidance, renderNativeBatchMemberNote } from './presentation/native-batch.cjs';
+import { renderSuppressionNote } from './presentation/suppression-note.cjs';
 import { SEPARATOR, UNSHOWN_IN_CODE_BLOCK, codePointName, codeSpan, escapePlain, escapePlainInline, lineSpan } from './presentation/markdown.cjs';
 import { composedProblem, fenceProblem, loadMarkdownParser, unbalancedHtml } from './presentation/markdown-tree.cjs';
 import type { IComposedExpectation } from './presentation/markdown-tree.cjs';
@@ -556,6 +571,7 @@ interface ISarifResultView extends ISarifResult, Readonly<Partial<Record<Unsuppo
   readonly properties?: SarifPropertyBag;
   readonly locations?: readonly ISarifLocation[];
   readonly baselineState?: SarifBaselineState;
+  readonly suppressions?: readonly IFindingSuppression[];
   readonly level?: SarifLevel;
   readonly kind?: SarifResultKind;
   readonly taxa?: readonly ISarifReportingDescriptorReference[];
@@ -681,6 +697,13 @@ interface IPrepareReviewOptions {
    * §2.13.3).
    */
   readonly existingCompanions?: readonly IExistingCompanion[] | undefined;
+  /** Routes each finding by its baseline state and suppressions (see the module documentation). */
+  readonly routing?: IFindingRouting | undefined;
+}
+
+/** How findings are routed; `updated` says how to read a finding on code the change touched. */
+interface IFindingRouting {
+  readonly updated?: UpdatedFindingPolicy | undefined;
 }
 
 /** The caller input once validateCallerInput accepted it (see the module documentation). */
@@ -721,6 +744,7 @@ interface IEffectiveOptions {
   readonly delivery: IDeliveryOption;
   readonly presentation?: CapturedPresentation | undefined;
   readonly existingCompanions?: readonly IExistingCompanion[] | undefined;
+  readonly routing?: IFindingRouting | undefined;
 }
 
 /** A diagnostic before it is recorded: `[code, message]`. */
@@ -875,6 +899,20 @@ interface IPreparedItem {
   readonly jointFix: boolean;
   /** The result's further fixes, in the producer's order, listed with it (never applied). */
   readonly alternatives: readonly IPreparedAlternative[];
+  /** Suppressions that are under review or were rejected, stated with the finding; empty unless findings are routed. */
+  readonly unsettledSuppressions: readonly IFindingSuppression[];
+}
+
+/** A finding listed as known debt, with why its exceptions were accepted. */
+interface IDebtItem {
+  readonly item: IPreparedItem;
+  readonly justifications: readonly string[];
+}
+
+/** The findings of a review, by what routing asks of the reader. */
+interface IRoutedItems {
+  readonly items: readonly IPreparedItem[];
+  readonly debt: readonly IDebtItem[];
 }
 
 /** A fix's change to one region: exact whole-line replacement text for lines of the reviewed file. */
@@ -1142,8 +1180,11 @@ type RenderedProposal =
   | { readonly kind: 'file'; readonly path: string; readonly characters: number }
   | { readonly kind: 'manual'; readonly unit: string; readonly characters: number };
 
-/** A body section: a single finding, or the section of a delivery unit (its proposal, companion reference or batch guidance). */
-type UnitSection = { readonly kind: 'item'; readonly item: IPreparedItem } | { readonly kind: 'unit'; readonly unit: number };
+/** A body section: a single finding, the section of a delivery unit (its proposal, companion reference or batch guidance), or the known debt. */
+type UnitSection =
+  | { readonly kind: 'item'; readonly item: IPreparedItem }
+  | { readonly kind: 'unit'; readonly unit: number }
+  | { readonly kind: 'debt' };
 
 /** A change a suggestion pull request (or a native suggestion) proposes, as conflicts are judged. */
 type UnitChange =
@@ -1467,19 +1508,31 @@ async function prepareReview(input: unknown, internals: IPrepareReviewInternals 
   // prepared recorded an error, so the review blocks right after this loop
   // and the kept items are never assembled.
   const items: IPreparedItem[] = [];
+  const debt: IDebtItem[] = [];
+  const router = options.routing === undefined ? undefined : new FindingRouter(options.routing, report);
   for (const [runIndex, run] of (sarif.runs || []).entries()) {
     const runInfo = analyzeRun(run, runIndex, state);
     for (const [resultIndex, result] of (run.results || []).entries()) {
-      const item = await prepareResult(result, `/runs/${String(runIndex)}/results/${String(resultIndex)}`, runInfo, state);
-      if (item) items.push(item);
+      const pointer = `/runs/${String(runIndex)}/results/${String(resultIndex)}`;
+      const routed = router === undefined ? { disposition: 'present' as const } : router.route(result, pointer);
+      if (routed.disposition === 'silent' || routed.disposition === 'undecided') {
+        // A hold and malformed owned properties count even when the finding is not shown.
+        parseOwned(result.properties, pointer, OWNED_RESULT_KEYS, state);
+        continue;
+      }
+      const item = await prepareResult(result, pointer, runInfo, state, routed.disposition === 'debt');
+      if (!item) continue;
+      if (routed.disposition === 'debt') debt.push({ item, justifications: routed.justifications });
+      else items.push(item);
     }
   }
+  router?.checkGroups(items);
   reportUnexplainedGaps(state);
   if (report.errors.length > 0) return blocked(report);
 
   // Every proposal is a delivery unit routed by the policy
   // (docs/delivery-policy-contract.md); a review without proposals has none.
-  const units = await assembleDelivery(items, state);
+  const units = await assembleDelivery({ items, debt }, state);
   if (units === null || report.errors.length > 0) return blocked(report);
   enforceLimits(units.review, units.proposals, state);
   if (report.errors.length > 0) {
@@ -1494,6 +1547,8 @@ async function prepareReview(input: unknown, internals: IPrepareReviewInternals 
   // The plan's fallback warnings and note describe deliveries; a blocked
   // review delivers nothing, so only a ready one carries them (§10.1, §12).
   for (const diagnostic of units.deliveryDiagnostics) report.add(diagnostic);
+  const omitted = router?.omitted();
+  if (omitted !== undefined) report.add(omitted);
   return {
     status: 'ready',
     review: units.review,
@@ -1560,6 +1615,11 @@ function validateCallerInput(input: unknown): asserts input is IPrepareReviewInp
     const presentation = options['presentation'];
     const presentationProblem = presentation === undefined ? null : presentationOptionProblem(presentation);
     if (presentationProblem !== null) fail(`options.presentation${presentationProblem}.`);
+    const routing = options['routing'];
+    if (routing !== undefined && !(isPlainObject(routing) && Object.keys(routing).every((key) => key === 'updated')
+      && [undefined, 'as-new', 'as-unchanged'].some((policy) => policy === routing['updated']))) {
+      fail('`options.routing` must be { updated?: "as-new" | "as-unchanged" }.');
+    }
     const existing = options['existingCompanions'];
     if (existing !== undefined && !(Array.isArray(existing) && existing.every(isExistingCompanion))) {
       fail('`options.existingCompanions` must list { number, title, state } of existing suggestion pull requests.');
@@ -1941,22 +2001,85 @@ function isProposedOperation(value: unknown): value is ProposedOperationEntry {
 // ---------------------------------------------------------------------------
 // Results
 
+/** Why routing cannot place a finding, and what would settle it. */
+const UNDECIDED_ROUTES: Readonly<Record<UndecidedReason, string>> = {
+  'updated-policy-missing': 'It is `updated`: on code the change touched, but not introduced by it. Choose whether such findings are read as new or as unchanged.',
+  'suppression-kinds-mixed': 'It is suppressed both in the source and externally, which ask for different treatment.',
+  'external-suppression-on-unchanged': 'It is `unchanged`, which asks for silence, and suppressed externally, which asks for it to be listed as debt.',
+};
+
+const SILENT_REASONS: Readonly<Record<SilentReason, string>> = {
+  absent: 'no longer present',
+  unchanged: 'unchanged',
+  'suppressed-in-source': 'suppressed in the source',
+};
+
+/** Routes the findings of one document (src/finding-disposition.cts), and accounts for every one it leaves out. */
+class FindingRouter {
+  readonly #routing: IFindingRouting;
+  readonly #report: Report;
+  readonly #silent = new Map<SilentReason, number>();
+  /** Suggestion groups that a finding routed away from its change declares, with that finding. */
+  readonly #groups = new Map<string, string>();
+
+  constructor(routing: IFindingRouting, report: Report) {
+    this.#routing = routing;
+    this.#report = report;
+  }
+
+  route(result: ISarifResultView, pointer: string): ReturnType<typeof findingDisposition> {
+    const routed = findingDisposition(result, this.#routing.updated);
+    if (routed.disposition === 'present') return routed;
+    if (routed.disposition === 'undecided') {
+      this.#report.error('finding-routing-undecided', pointer, `This finding cannot be routed. ${UNDECIDED_ROUTES[routed.reason]}`);
+      return routed;
+    }
+    if (routed.disposition === 'silent') this.#silent.set(routed.reason, (this.#silent.get(routed.reason) ?? 0) + 1);
+    const owned = result.properties?.[OWNED_NAMESPACE];
+    const group = isPlainObject(owned) ? owned['suggestionGroup'] : undefined;
+    if (typeof group === 'string' && !this.#groups.has(group)) this.#groups.set(group, pointer);
+    return routed;
+  }
+
+  /** Refuses a group that would lose a change: its changes are accepted together or not at all. */
+  checkGroups(presented: readonly IPreparedItem[]): void {
+    for (const [group, pointer] of this.#groups) {
+      if (presented.some((item) => item.group === group)) {
+        this.#report.error('suggestion-group-split', pointer,
+          `This finding is suppressed or already known, so its change is not offered, but other findings of its suggestion group ${JSON.stringify(group)} are.`);
+      }
+    }
+  }
+
+  /** One note counting the findings the review leaves out, by reason; undefined when there are none. */
+  omitted(): IDiagnostic | undefined {
+    if (this.#silent.size === 0) return undefined;
+    const total = [...this.#silent.values()].reduce((sum, count) => sum + count, 0);
+    const reasons = [...this.#silent].map(([reason, count]) => `${String(count)} ${SILENT_REASONS[reason]}`).join(', ');
+    return createDiagnostic('findings-not-shown', `The review leaves out ${String(total)} finding${total === 1 ? '' : 's'}: ${reasons}.`);
+  }
+}
+
 /**
  * Validates and prepares one result. Returns its prepared item, or null when
- * it has blocking diagnostics (recorded in the report).
+ * it has blocking diagnostics (recorded in the report). A result listed as
+ * known debt (`asDebt`) is explained and located, and offers no change.
  */
 async function prepareResult(
   result: ISarifResultView,
   pointer: string,
   runInfo: IRunInfo,
   state: IPreparationState,
+  asDebt: boolean,
 ): Promise<IPreparedItem | null> {
   const { report } = state;
+  const routed = state.options.routing !== undefined;
   const errorsBefore = report.errors.length;
   const owned = parseOwned(result.properties, pointer, OWNED_RESULT_KEYS, state);
 
   for (const [key, code, label] of UNSUPPORTED_RESULT_FEATURES) {
     const feature = result[key];
+    if (key === 'suppressions' && routed) continue;
     if (Array.isArray(feature) && feature.length > 0) {
       report.error(code, pointer, `${label} are not presented by this milestone's review profile.`);
     }
@@ -1996,10 +2119,10 @@ async function prepareResult(
   let placement: PreparedPlacement | null = null;
   let edits: readonly IPreparedEdit[] = [];
   let fileOperation: IFileOperationPlacement | null = null;
-  const fixes: readonly ISarifFix[] | null = Array.isArray(result.fixes) && result.fixes.length > 0 ? result.fixes : null;
+  const fixes: readonly ISarifFix[] | null = !asDebt && Array.isArray(result.fixes) && result.fixes.length > 0 ? result.fixes : null;
   let alternatives: readonly IPreparedAlternative[] = [];
-  const operations = owned.proposedFileChanges || [];
-  const group = owned.suggestionGroup;
+  const operations = asDebt ? [] : owned.proposedFileChanges || [];
+  const group = asDebt ? undefined : owned.suggestionGroup;
   // A single fix with several changes applies them together (SARIF 3.55):
   // it is accepted whole, as a group of its own. Only the first fix counts:
   // any further fixes are alternatives, listed and never applied.
@@ -2059,6 +2182,8 @@ async function prepareResult(
     edits,
     jointFix,
     alternatives,
+    unsettledSuppressions: routed
+      ? (result.suppressions ?? []).filter(({ status }) => status === 'underReview' || status === 'rejected') : [],
   };
 }
 
@@ -3353,7 +3478,8 @@ class ChangeRegistry {
  * Returns null after recording errors: the review is blocked, and a blocked
  * plan reports only its errors (§10.1).
  */
-async function assembleDelivery(items: readonly IPreparedItem[], state: IPreparationState): Promise<IUnitAssembly | null> {
+async function assembleDelivery(routed: IRoutedItems, state: IPreparationState): Promise<IUnitAssembly | null> {
+  const { items } = routed;
   const { report } = state;
   const registry = new ChangeRegistry(report);
   const units: ISuggestionUnit[] = [];
@@ -3422,7 +3548,7 @@ async function assembleDelivery(items: readonly IPreparedItem[], state: IPrepara
     return null;
   }
   if (report.errors.length > 0) return null;
-  return renderDelivery(items, units, unitOf, plan, availability, companions, state);
+  return renderDelivery(routed, units, unitOf, plan, availability, companions, state);
 }
 
 /**
@@ -3989,7 +4115,7 @@ type Destination =
  * evidence record per result, and the companion pull requests.
  */
 function renderDelivery(
-  items: readonly IPreparedItem[],
+  routed: IRoutedItems,
   units: readonly ISuggestionUnit[],
   unitOf: ReadonlyMap<IPreparedItem, number>,
   plan: Extract<DeliveryPlan, { readonly status: 'planned' }>,
@@ -4051,6 +4177,7 @@ function renderDelivery(
     return index;
   };
 
+  const { items, debt } = routed;
   for (const item of items) {
     const record = evidenceRecord(item);
     const where = destination(item);
@@ -4101,10 +4228,16 @@ function renderDelivery(
       }
     }
   }
+  // Known debt asks for nothing, so its one section comes after all others.
+  for (const { item } of debt) {
+    evidence.push({ ...evidenceRecord(item), treatment: 'general', bodySectionIndex: sections.length, ...(item.placement ? { source: item.placement.source } : {}) });
+  }
+  if (debt.length > 0) sections.push({ kind: 'debt' });
 
   /** A body section as `r` renders it; a companion's proposal is its reference, rendered once the numbers are known. */
   const sectionPart = (section: UnitSection, r: ReviewRenderer): string | ICompanionSectionReference => {
     if (section.kind === 'item') return r.section(section.item);
+    if (section.kind === 'debt') return r.knownDebt(debt);
     const unit = itemAt(units, section.unit);
     const mechanism = mechanismOf.get(section.unit);
     if (mechanism === 'companion') {
@@ -4189,7 +4322,7 @@ function renderDelivery(
     // Sections are read only to locate the culprit when the body fails.
     get text(): string { return partText(itemAt(parts, i)); },
     expected: {},
-    items: section.kind === 'item' ? [section.item] : itemAt(units, section.unit).items,
+    items: section.kind === 'item' ? [section.item] : section.kind === 'debt' ? debt.map(({ item }) => item) : itemAt(units, section.unit).items,
     compose: (r) => sectionWith(section, r),
   }))];
   const composedBody = (r: ReviewRenderer): string => {
@@ -4738,8 +4871,21 @@ class ReviewRenderer {
     return Object.values(this.#presentation).some((callback) => callback !== undefined);
   }
 
-  /** A prepared finding, with its alternatives and attribution. */
+  /** A prepared finding, with its alternatives and attribution, after the note of each suppression that did not settle it. */
   finding(item: IPreparedItem): string {
+    const notes = item.unsettledSuppressions.map(({ status, justification }) =>
+      renderSuppressionNote({ status: status === 'rejected' ? 'rejected' : 'underReview', justification }));
+    return [...notes, this.#finding(item)].join('\n\n');
+  }
+
+  /** The findings listed as known debt, each with its exception and a link to its source. */
+  knownDebt(debt: readonly IDebtItem[]): string {
+    return renderKnownDebt(debt.map(({ item, justifications }) => ({
+      justifications, source: sourceLinkOf(this.#context, item)[0], finding: this.finding(item),
+    })));
+  }
+
+  #finding(item: IPreparedItem): string {
     const primaryPath = singlePath(item.edits);
     const attribution = this.#attribution(item.attribution);
     const alternatives = this.#alternatives(item.alternatives, primaryPath);
