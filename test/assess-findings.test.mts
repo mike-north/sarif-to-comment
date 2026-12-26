@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 
 import { PROVISIONAL_POLICY, assessFindings } from '../dist/assess-findings.cjs';
 import type {
+  AssessedLevel,
   IAssessFindingsInput,
   IAssessedComment,
   IAssessedFinding,
@@ -18,12 +19,7 @@ import type {
   IPublishedComment,
 } from '../dist/assess-findings.cjs';
 
-const POLICY: IAssessmentPolicy = {
-  ...PROVISIONAL_POLICY,
-  authorAcknowledgment: 'accept',
-  acknowledgedChanges: 'unaffected',
-  pullRequestBypass: 'published-before',
-};
+const POLICY: IAssessmentPolicy = { ...PROVISIONAL_POLICY, pullRequestBypass: 'published-before' };
 const THREAD = 100;
 
 const PRESENT = { disposition: 'present' } as const;
@@ -41,7 +37,7 @@ function assess(input: Partial<IAssessFindingsInput>): IAssessment {
 /** A comment written at 12:00, an hour after what `published` returns. */
 function conversation(body: string, overrides: Partial<IAssessedComment> = {}): IAssessedComment {
   return {
-    kind: 'conversation', id: 1, author: 'dev', body, createdAt: '2026-01-01T12:00:00Z',
+    kind: 'conversation', id: 1, author: 'dev', authorType: 'User', body, createdAt: '2026-01-01T12:00:00Z',
     url: 'https://github.com/acme/widgets/pull/7#issuecomment-1', inReplyTo: null, ...overrides,
   };
 }
@@ -54,8 +50,10 @@ function published(overrides: Partial<IPublishedComment>): IPublishedComment {
   return { kind: 'inline', id: THREAD, createdAt: '2026-01-01T11:00:00Z', findings: [], members: [], ...overrides };
 }
 
-function group(states: readonly IAtomicGroupMember['state'][], memberCount = states.length): IAtomicGroup {
-  return { id: 'g', memberCount, members: states.map((state, i) => ({ id: String(i), state })) };
+function group(
+  states: readonly IAtomicGroupMember['state'][], memberCount = states.length, level: AssessedLevel = 'warning',
+): IAtomicGroup {
+  return { id: 'g', memberCount, members: states.map((state, i) => ({ id: String(i), state, level })) };
 }
 
 describe('findings', () => {
@@ -98,12 +96,20 @@ describe('acknowledgment', () => {
     assert.equal(result.outcome, 'fail');
   });
 
-  test('the caller decides whether the pull request author may give it', () => {
-    const input = { findings: [REVIEW], comments: [conversation('/inspected review', { author: 'author' })] };
-    assert.equal(assess(input).outcome, 'pass');
-    const refused = assess({ ...input, policy: { ...POLICY, authorAcknowledgment: 'refuse' } });
-    assert.equal(refused.outcome, 'fail');
-    assert.deepEqual(refused.ignoredCommands, [{ commentId: 1, reason: 'own-pull-request' }]);
+  test('the policy decides whether the pull request author or a bot may give it', () => {
+    const cases = [
+      [{ author: 'author' }, { pullRequestAuthor: true, bots: false }, []],
+      [{ author: 'author' }, { pullRequestAuthor: false, bots: true }, ['own-pull-request']],
+      [{ authorType: 'Bot' }, { pullRequestAuthor: false, bots: true }, []],
+      [{ authorType: 'Bot' }, { pullRequestAuthor: true, bots: false }, ['bot']],
+    ] as const;
+    for (const [by, acknowledgers, ignored] of cases) {
+      const result = assess({
+        findings: [REVIEW], comments: [conversation('/inspected review', by)], policy: { ...POLICY, acknowledgers },
+      });
+      assert.equal(result.outcome, ignored.length === 0 ? 'pass' : 'fail');
+      assert.deepEqual(result.ignoredCommands.map(({ reason }) => reason), ignored);
+    }
   });
 
   for (const body of ['Use /inspected review', ' /inspected review', '> /inspected review', '/inspected-review review']) {
@@ -181,26 +187,17 @@ describe('atomic groups', () => {
     });
   }
 
-  /** The status of a half-applied group after `body` in the thread of its other change, offered for `finding`. */
-  function statusAfter(
-    body: string, finding: IAssessedFinding, acknowledgedChanges: IAssessmentPolicy['acknowledgedChanges'],
-  ): string | undefined {
-    return assess({
-      findings: [finding],
-      groups: [group(['applied', 'not-applied'])],
-      published: [published({ findings: finding.key === null ? [] : [finding.key], members: [{ groupId: 'g', memberId: '1' }] })],
+  test('a reply settles a change made differently; one offered for an error needs a bypass', () => {
+    const after = (body: string, level: AssessedLevel): IAssessment => assess({
+      groups: [group(['applied', 'not-applied'], 2, level)],
+      published: [published({ members: [{ groupId: 'g', memberId: '1' }] })],
       comments: [reply(body)],
-      policy: { ...POLICY, acknowledgedChanges },
-    }).groups[0]?.status;
-  }
-
-  test('a member marked as applied by hand counts as applied', () => {
-    assert.equal(statusAfter('/applied-by-hand', ERROR, 'unaffected'), 'complete');
-  });
-
-  test('the caller decides whether acknowledging settles a member, but never one offered for an error', () => {
-    assert.equal(statusAfter('/inspected', WARNING, 'unaffected'), 'partial');
-    assert.equal(statusAfter('/inspected', WARNING, 'settled'), 'complete');
-    assert.equal(statusAfter('/inspected', ERROR, 'settled'), 'partial');
+    });
+    assert.equal(after('/inspected', 'warning').outcome, 'pass');
+    assert.equal(after('/inspected', 'error').outcome, 'fail');
+    assert.equal(after('/applied-by-hand', 'error').outcome, 'pass');
+    const bypassed = after('BYPASS_SARIF_REVIEW: stricter check instead', 'error');
+    assert.equal(bypassed.outcome, 'pass');
+    assert.equal(bypassed.outcomeWithoutBypass, 'fail');
   });
 });

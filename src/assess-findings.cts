@@ -18,7 +18,9 @@
  * - Acknowledgment. A `review` finding fails until someone says they
  *   inspected it. Acknowledging never clears an error or a warning.
  * - Atomic groups. Only a partly applied group fails. One applied in full, or
- *   not at all, passes: declining a suggestion is allowed.
+ *   not at all, passes: declining a suggestion is allowed. Acknowledging the
+ *   thread of a change that was made differently settles that change, unless
+ *   it was offered for an error, which takes a bypass.
  * - Bypass. It needs a reason and changes only the check's outcome. Every
  *   finding keeps its own outcome, and everything bypassed is listed.
  *
@@ -35,6 +37,8 @@
 /** What the check, a finding or a group reports. */
 export type AssessmentOutcome = 'pass' | 'warn' | 'fail';
 
+export type AssessedLevel = 'error' | 'warning' | 'note' | 'none';
+
 /** How the finding is routed; debt never affects the check. */
 export type AssessedDisposition =
   | { readonly disposition: 'present' }
@@ -49,14 +53,20 @@ export interface IAssessedFinding {
    */
   readonly key: string | null;
   readonly kind: 'fail' | 'review' | 'open' | 'pass' | 'informational' | 'notApplicable';
-  readonly level: 'error' | 'warning' | 'note' | 'none';
+  readonly level: AssessedLevel;
   readonly routing: AssessedDisposition;
 }
 
-/** One change of an atomic group; `unknown` when it could not be verified. */
+/** One change of an atomic group. */
 export interface IAtomicGroupMember {
   readonly id: string;
+  /** `unknown` when it could not be verified. */
   readonly state: 'applied' | 'not-applied' | 'unknown';
+  /**
+   * The highest level of the findings it was offered for, as published: they
+   * may be gone from the fresh analysis.
+   */
+  readonly level: AssessedLevel;
 }
 
 /** Changes that only make sense together. */
@@ -73,6 +83,8 @@ export interface IAssessedComment {
   readonly id: number;
   /** Null when the account no longer exists. */
   readonly author: string | null;
+  /** GitHub's account type, such as `User` or `Bot`. */
+  readonly authorType: string | null;
   readonly body: string;
   /** As GitHub gives it: UTC, ISO 8601, to the second. */
   readonly createdAt: string;
@@ -98,20 +110,24 @@ export interface IAssessmentCommands {
   readonly bypass: string;
 }
 
+/** Who, among the trusted authors, may acknowledge. */
+export interface IAcknowledgers {
+  readonly pullRequestAuthor: boolean;
+  /**
+   * Bot accounts. An agent that comments through a person's account cannot
+   * be told from that person.
+   */
+  readonly bots: boolean;
+}
+
 /** The choices the assessment does not make itself. */
 export interface IAssessmentPolicy {
-  /** Whether the pull request's author may acknowledge its findings. */
-  readonly authorAcknowledgment: 'accept' | 'refuse';
-  /**
-   * Whether acknowledging a thread also settles the grouped changes it
-   * presents, with no bypass. It never settles a change offered for an error.
-   */
-  readonly acknowledgedChanges: 'settled' | 'unaffected';
   /**
    * Whether a bypass of the whole pull request also covers what appears
    * later, or only what had been published when it was written.
    */
   readonly pullRequestBypass: 'includes-later' | 'published-before';
+  readonly acknowledgers: IAcknowledgers;
   /** Whether unchanged and suppressed findings affect the check. */
   readonly silentFindings: 'assess' | 'ignore';
   readonly commands: IAssessmentCommands;
@@ -120,10 +136,9 @@ export interface IAssessmentPolicy {
   readonly unverifiedGroups: AssessmentOutcome;
 }
 
-/** Provisional answers; the questions left out have no default. */
-export const PROVISIONAL_POLICY: Omit<
-  IAssessmentPolicy, 'authorAcknowledgment' | 'acknowledgedChanges' | 'pullRequestBypass'
-> = {
+/** Provisional answers; the question left out has no default. */
+export const PROVISIONAL_POLICY: Omit<IAssessmentPolicy, 'pullRequestBypass'> = {
+  acknowledgers: { pullRequestAuthor: true, bots: false },
   silentFindings: 'ignore',
   commands: { acknowledge: '/inspected', appliedByHand: '/applied-by-hand', bypass: 'BYPASS_SARIF_REVIEW' },
   openFindings: 'warn',
@@ -149,6 +164,7 @@ export interface IIgnoredCommand {
   readonly reason:
     | 'untrusted-author'
     | 'own-pull-request'
+    | 'bot'
     | 'missing-reason'
     | 'unknown-thread'
     | 'names-no-finding'
@@ -206,10 +222,11 @@ interface IBypassReach {
   readonly reach: readonly IPublishedComment[] | null;
 }
 
+/** Members are named by memberKey. */
 interface ISignals {
   readonly acknowledged: ReadonlyMap<string, IAssessmentSignal>;
-  /** Members a person settled, as memberKey names them. */
-  readonly settled: ReadonlySet<string>;
+  readonly acknowledgedMembers: ReadonlySet<string>;
+  readonly appliedByHand: ReadonlySet<string>;
   readonly bypasses: readonly IBypassReach[];
   readonly ignored: readonly IIgnoredCommand[];
 }
@@ -246,15 +263,11 @@ function parseCommand(
 function readSignals(input: IAssessFindingsInput): ISignals {
   const { published, policy } = input;
   const threads = new Map(published.filter(({ kind }) => kind === 'inline').map((comment) => [comment.id, comment]));
-  const errors = new Set(input.findings.filter(({ kind, level }) => kind === 'fail' && level === 'error').map(({ key }) => key));
   const acknowledged = new Map<string, IAssessmentSignal>();
-  const settled = new Set<string>();
+  const acknowledgedMembers = new Set<string>();
+  const appliedByHand = new Set<string>();
   const bypasses: IBypassReach[] = [];
   const ignored: IIgnoredCommand[] = [];
-
-  const settle = (members: IPublishedComment['members']): void => {
-    for (const { groupId, memberId } of members) settled.add(memberKey(groupId, memberId));
-  };
 
   for (const comment of input.comments) {
     const command = parseCommand(comment.body, policy.commands);
@@ -273,30 +286,31 @@ function readSignals(input: IAssessFindingsInput): ISignals {
       ignore('unknown-thread');
       continue;
     }
+    const members = (thread?.members ?? []).map(({ groupId, memberId }) => memberKey(groupId, memberId));
     const signal: IAssessmentSignal = { commentId: comment.id, author, url: comment.url };
 
     switch (command.name) {
       case 'acknowledge': {
-        if (author === input.pullRequestAuthor && policy.authorAcknowledgment === 'refuse') {
+        if (author === input.pullRequestAuthor && !policy.acknowledgers.pullRequestAuthor) {
           ignore('own-pull-request');
           break;
         }
+        if (comment.authorType === 'Bot' && !policy.acknowledgers.bots) {
+          ignore('bot');
+          break;
+        }
         const keys = thread === null ? command.text.split(/\s+/).filter((key) => key !== '') : thread.findings;
-        if (keys.length === 0) ignore('names-no-finding');
+        if (keys.length === 0 && members.length === 0) ignore('names-no-finding');
         for (const key of keys) {
           if (!acknowledged.has(key)) acknowledged.set(key, signal);
         }
-        if (thread !== null && policy.acknowledgedChanges === 'settled' && !keys.some((key) => errors.has(key))) {
-          settle(thread.members);
-        }
+        for (const member of members) acknowledgedMembers.add(member);
         break;
       }
-      case 'appliedByHand': {
-        const members = thread?.members ?? [];
+      case 'appliedByHand':
         if (members.length === 0) ignore('names-no-change');
-        settle(members);
+        for (const member of members) appliedByHand.add(member);
         break;
-      }
       case 'bypass':
         if (command.text === '') {
           ignore('missing-reason');
@@ -314,7 +328,7 @@ function readSignals(input: IAssessFindingsInput): ISignals {
         break;
     }
   }
-  return { acknowledged, settled, bypasses, ignored };
+  return { acknowledged, acknowledgedMembers, appliedByHand, bypasses, ignored };
 }
 
 function findingOutcome(finding: IAssessedFinding, acknowledged: boolean, policy: IAssessmentPolicy): AssessmentOutcome {
@@ -336,8 +350,12 @@ function findingOutcome(finding: IAssessedFinding, acknowledged: boolean, policy
   }
 }
 
-function groupStatus(group: IAtomicGroup, settled: ReadonlySet<string>): AtomicGroupStatus {
-  const states = group.members.map(({ id, state }) => (settled.has(memberKey(group.id, id)) ? 'applied' : state));
+function groupStatus(group: IAtomicGroup, signals: ISignals): AtomicGroupStatus {
+  const states = group.members.map(({ id, state, level }) => {
+    const member = memberKey(group.id, id);
+    const settled = signals.appliedByHand.has(member) || (level !== 'error' && signals.acknowledgedMembers.has(member));
+    return settled ? 'applied' : state;
+  });
   const total = Math.max(group.memberCount, states.length);
   const applied = states.filter((state) => state === 'applied').length;
   if (applied === total) return 'complete';
@@ -381,7 +399,7 @@ export function assessFindings(input: IAssessFindingsInput): IAssessment {
     };
   });
   const groups = input.groups.map((group): IGroupAssessment => {
-    const status = groupStatus(group, signals.settled);
+    const status = groupStatus(group, signals);
     return {
       kind: 'group',
       group,
