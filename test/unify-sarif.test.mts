@@ -161,15 +161,18 @@ describe('unifySarif: run identity', () => {
     assert.deepEqual(blockedBy([source('a', duplicate, duplicate)]), ['unify-duplicate-run']);
   });
 
-  test('two versions of one tool are different runs here, but GitHub would refuse them', () => {
+  test('two versions of one tool with one id are duplicates, as GitHub may count them', () => {
     const version = (value: string): JsonObject => run('eslint', 'eslint/app/', { tool: { driver: { name: 'eslint', version: value, rules: [{ id: 'r' }] } } });
-    assert.deepEqual(codes(unified([source('a', version('9.0.0')), source('b', version('10.0.0'))])), ['unify-category-shared']);
+    assert.deepEqual(blockedBy([source('a', version('9.0.0')), source('b', version('10.0.0'))]), ['unify-duplicate-run']);
   });
 
-  test('ids that differ only after the last slash, or have none, share a GitHub category', () => {
-    assert.deepEqual(codes(unified([source('a', run('eslint', 'eslint/app')), source('b', run('eslint', 'eslint/test'))])), ['unify-category-shared']);
-    assert.deepEqual(codes(unified([source('a', run('eslint', 'app')), source('b', run('eslint', 'test'))])), ['unify-category-shared']);
-    assert.deepEqual(codes(unified([source('a', run('eslint', 'app')), source('b', run('tsc', 'app'))])), []);
+  test('two tools may share an id', () => {
+    assert.equal(unified([source('a', run('eslint', 'app/')), source('b', run('tsc', 'app/'))]).completeness, 'complete');
+  });
+
+  test('an id that does not end in a slash blocks the merge: GitHub would read eslint/app and eslint/test as one category', () => {
+    assert.deepEqual(blockedBy([source('a', run('eslint', 'eslint/app')), source('b', run('eslint', 'eslint/test'))]),
+      ['unify-automation-id-unterminated: a', 'unify-automation-id-unterminated: b']);
   });
 
   test('a run without an id blocks the merge unless its source names one', () => {
@@ -185,7 +188,7 @@ describe('unifySarif: run identity', () => {
   });
 
   test('a generated id blocks the merge', () => {
-    assert.deepEqual(blockedBy([source('lint', run('eslint', 'eslint/3F2504E0-4F89-41D3-9A0C-0305E82C3301'))]), ['unify-automation-id-generated: lint']);
+    assert.deepEqual(blockedBy([source('lint', run('eslint', 'eslint/3F2504E0-4F89-41D3-9A0C-0305E82C3301/'))]), ['unify-automation-id-generated: lint']);
   });
 });
 
@@ -207,6 +210,12 @@ describe('unifySarif: one reviewed commit', () => {
     const none = run('eslint', 'eslint/', { versionControlProvenance: [{ repositoryUri: PROVENANCE.repositoryUri }] });
     assert.deepEqual(blockedBy([source('a', none), source('b', run('tsc', 'tsc/'))]), ['unify-commit-missing: a']);
     assert.deepEqual(blockedBy([source('a', pinnedTo('eslint', '1111111'))]), ['unify-commit-missing: a']);
+  });
+
+  test('a run that names no commit takes the reviewed one when the caller names it', () => {
+    const bare = { repositoryUri: PROVENANCE.repositoryUri, mappedTo: { uriBaseId: 'SRCROOT' } };
+    const outcome = unified([source('a', run('eslint', 'eslint/', { versionControlProvenance: [bare] }))], { source: { owner: 'octo', repo: 'gadgets', commit: COMMIT } });
+    assert.deepEqual(outcome.sarif.runs, [run('eslint', 'eslint/', { versionControlProvenance: [bare, PROVENANCE] })]);
   });
 });
 
@@ -240,7 +249,8 @@ describe('unifySarif: external property files', () => {
   const GUID = '3f2504e0-4f89-41d3-9a0c-0305e82c3301';
   const first = { message: { text: 'first' } };
   const second = { message: { text: 'second' } };
-  const { results: _results, ...withoutResults } = run('eslint', 'eslint/');
+  const withoutResults = run('eslint', 'eslint/');
+  delete withoutResults['results'];
   const external = (references: JsonObject): JsonObject => ({ ...withoutResults, externalPropertyFileReferences: references });
 
   test('lists are joined in reference order, and no reference is left', () => {

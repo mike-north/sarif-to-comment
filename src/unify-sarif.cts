@@ -6,7 +6,13 @@
  * and produced a SARIF log. Its runs are copied unchanged into the composite,
  * so results keep referring to their own run's rules by index, except that:
  *   - external property files are inlined, so no consumer has to resolve them;
- *   - a run without `automationDetails.id` takes the one its source names.
+ *   - a run without `automationDetails.id` takes the one its source names;
+ *   - a run that names no commit takes the reviewed one the caller names.
+ *
+ * GitHub code scanning refuses a file with two runs of one tool and category,
+ * and reads the category as the part of the id before its last "/". Ending
+ * every id in "/" makes the whole id the category, so convention 1 is
+ * GitHub's rule too.
  *
  * Two kinds of trouble are kept apart:
  *   - A contributor that produced nothing usable DEGRADES the composite. The
@@ -14,10 +20,10 @@
  *     run whose invocation failed and which has no `results`.
  *   - A run that breaks a convention BLOCKS the merge, because no choice of
  *     what to drop would be faithful. The conventions:
- *       1. no two runs share a driver identity and `automationDetails.id`;
- *       2. that id is present, and is not a generated UUID (a random id would
- *          let a true duplicate pass);
- *       3. every run names the same, full reviewed commit;
+ *       1. no two runs share a tool name and `automationDetails.id`;
+ *       2. that id is present, ends in "/" and holds no generated UUID (a
+ *          random id would let a true duplicate pass);
+ *       3. every run is of the same, full reviewed commit;
  *       4. `properties.sarifToComment` metadata is well formed.
  *
  * Whether every expected contributor reported is in `completeness`; turning
@@ -28,7 +34,7 @@
 
 import { listItem } from './presentation/markdown.cjs';
 import type { DiagnosticSeverity, IDiagnostic, ISarifLog, ISarifSourceBinding } from './public-types.cjs';
-import { COMMIT_PATTERN, canonicalJson, captureJson, isSuggestionGroupName, validateSarif } from './sarif-common.cjs';
+import { COMMIT_PATTERN, captureJson, isSuggestionGroupName, validateSarif } from './sarif-common.cjs';
 import type { IJsonObject, JsonValue } from './sarif-common.cjs';
 
 /** One contributor's SARIF, or why there is none. */
@@ -49,7 +55,7 @@ export interface IUnifySource {
 export interface IUnifyOptions {
   /** Names of the contributors that must report for the composite to be complete. */
   readonly expected?: readonly string[];
-  /** The reviewed commit. When given, every run must name it. */
+  /** The reviewed commit. When given, a run that names another is refused, and a run that names none takes it. */
   readonly source?: ISarifSourceBinding;
 }
 
@@ -85,6 +91,7 @@ export type UnifyOutcome =
 const DIAGNOSTICS = {
   'unify-duplicate-run': { severity: 'error', title: 'Two runs have the same tool and automation id' },
   'unify-automation-id-missing': { severity: 'error', title: 'A run has no automation id' },
+  'unify-automation-id-unterminated': { severity: 'error', title: 'A run\'s automation id does not end in "/"' },
   'unify-automation-id-generated': { severity: 'error', title: 'A run has a generated automation id' },
   'unify-commit-missing': { severity: 'error', title: 'A run does not name its reviewed commit' },
   'unify-commit-mismatch': { severity: 'error', title: 'The runs are not all of one commit' },
@@ -92,7 +99,6 @@ const DIAGNOSTICS = {
   'unify-nothing-to-merge': { severity: 'error', title: 'There is nothing to merge' },
   'unify-contributor-missing': { severity: 'warning', title: 'A contributor produced no usable SARIF' },
   'unify-contributor-caveated': { severity: 'warning', title: 'A tool reported trouble with its own analysis' },
-  'unify-category-shared': { severity: 'warning', title: 'GitHub code scanning would refuse these runs in one file' },
   'unify-log-properties-dropped': { severity: 'note', title: 'Document-level properties were not merged' },
 } as const satisfies Readonly<Record<string, { readonly severity: DiagnosticSeverity; readonly title: string }>>;
 
@@ -242,8 +248,18 @@ interface IPlacedRun {
   readonly run: IJsonObject;
 }
 
+/** The commits a run says it analyzed. */
+function commitsOf(run: IJsonObject): string[] {
+  return objects(run['versionControlProvenance']).flatMap((entry) => textAt(entry, 'revisionId') ?? []);
+}
+
+/** The provenance entry that names the reviewed commit. */
+function provenanceEntry({ owner, repo, commit }: ISarifSourceBinding): IJsonObject {
+  return { repositoryUri: `https://github.com/${owner}/${repo}`, revisionId: commit };
+}
+
 /** The runs a source contributes, or why it contributes none. */
-function readSource(source: IUnifySource, diagnostics: IDiagnostic[]): readonly IPlacedRun[] | IUnusable {
+function readSource(source: IUnifySource, binding: ISarifSourceBinding | undefined, diagnostics: IDiagnostic[]): readonly IPlacedRun[] | IUnusable {
   if (source.sarif === undefined) return { unusable: source.failure ?? 'It produced no SARIF.' };
   const log = captureJson(source.sarif, `sources[${JSON.stringify(source.name)}].sarif`);
   const invalid = validateSarif(log);
@@ -259,7 +275,12 @@ function readSource(source: IUnifySource, diagnostics: IDiagnostic[]): readonly 
     if (isUnusable(run)) return run;
     const needsId = source.automationId !== undefined && textAt(run, 'automationDetails', 'id') === undefined;
     const details = run['automationDetails'];
-    runs.push(needsId ? { ...run, automationDetails: { ...(isObject(details) ? details : {}), id: source.automationId } } : run);
+    runs.push({
+      ...run,
+      ...(needsId ? { automationDetails: { ...(isObject(details) ? details : {}), id: source.automationId } } : {}),
+      ...(binding !== undefined && commitsOf(run).length === 0
+        ? { versionControlProvenance: [...objects(run['versionControlProvenance']), provenanceEntry(binding)] } : {}),
+    });
   }
   if (runs.length === 0) return { unusable: 'Its document has no runs.' };
   // External files are only checked here, once their content is in place.
@@ -312,28 +333,11 @@ function runNames(runs: readonly IPlacedRun[]): string {
   return runs.map(({ contributor, pointer }) => `${contributor} (${pointer})`).join(', ');
 }
 
-/** What identifies a run's tool: the driver's name, versions and GUID. */
-function driverIdentity(run: IJsonObject): JsonValue[] {
-  const driver = at(run, 'tool', 'driver');
-  return [
-    textAt(driver, 'name') ?? null,
-    textAt(driver, 'version') ?? null,
-    textAt(driver, 'semanticVersion') ?? null,
-    textAt(driver, 'guid')?.toLowerCase() ?? null,
-  ];
-}
-
 /**
- * The category GitHub code scanning reads from an id: everything before the
- * last "/", and nothing when there is none.
+ * Convention 2, then convention 1 among the runs that have an id.
  *
  * @see https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/sarif-support-for-code-scanning
  */
-function githubCategory(id: string): string {
-  return id.slice(0, Math.max(0, id.lastIndexOf('/')));
-}
-
-/** Convention 2, then convention 1 among the runs that have an id. */
 function checkIdentity(placed: readonly IPlacedRun[], diagnostics: IDiagnostic[]): void {
   const identified: (IPlacedRun & { readonly id: string })[] = [];
   for (const entry of placed) {
@@ -348,21 +352,18 @@ function checkIdentity(placed: readonly IPlacedRun[], diagnostics: IDiagnostic[]
         `The run's \`automationDetails.id\` \`${id}\` contains a UUID, so it would hide a duplicate run. Derive it from what the run analyzed.`,
         entry.contributor, `${entry.pointer}/automationDetails/id`));
     }
+    if (!id.endsWith('/')) {
+      diagnostics.push(diagnose('unify-automation-id-unterminated',
+        `The run's \`automationDetails.id\` \`${id}\` must end in \`/\`. GitHub reads only the part before the last \`/\` as the category.`,
+        entry.contributor, `${entry.pointer}/automationDetails/id`));
+    }
     identified.push({ ...entry, id });
   }
-  const duplicated = new Set<IPlacedRun>();
-  for (const group of groupBy(identified, ({ run, id }) => canonicalJson([...driverIdentity(run), id])).values()) {
+  const toolName = (run: IJsonObject): string => textAt(run, 'tool', 'driver', 'name') ?? '';
+  for (const group of groupBy(identified, ({ run, id }) => JSON.stringify([toolName(run), id])).values()) {
     if (group.length < 2) continue;
-    for (const entry of group) duplicated.add(entry);
     diagnostics.push(diagnose('unify-duplicate-run',
       `These runs have the same tool and \`automationDetails.id\` \`${String(group[0]?.id)}\`: ${runNames(group)}.`));
-  }
-  const byCategory = groupBy(identified, ({ run, id }) => canonicalJson([textAt(run, 'tool', 'driver', 'name') ?? null, githubCategory(id)]));
-  for (const group of byCategory.values()) {
-    if (group.length < 2 || group.every((entry) => duplicated.has(entry))) continue;
-    diagnostics.push(diagnose('unify-category-shared',
-      `GitHub reads the category of an id as the part before its last \`/\`, so these runs share a tool and category: ${runNames(group)}. `
-      + 'End each id with `/` to make all of it the category.'));
   }
 }
 
@@ -370,7 +371,7 @@ function checkIdentity(placed: readonly IPlacedRun[], diagnostics: IDiagnostic[]
 function checkCommit(placed: readonly IPlacedRun[], source: ISarifSourceBinding | undefined, diagnostics: IDiagnostic[]): void {
   const pinned: { readonly entry: IPlacedRun; readonly commit: string }[] = [];
   for (const entry of placed) {
-    const commits = objects(entry.run['versionControlProvenance']).flatMap((item) => textAt(item, 'revisionId') ?? []);
+    const commits = commitsOf(entry.run);
     if (commits.length === 0 || !commits.every((commit) => COMMIT_PATTERN.test(commit))) {
       diagnostics.push(diagnose('unify-commit-missing',
         'The run needs a `versionControlProvenance` entry whose `revisionId` is the full 40-character commit it analyzed.',
@@ -413,7 +414,7 @@ function checkMetadata({ contributor, pointer, run }: IPlacedRun, diagnostics: I
 
 /** The provenance a missing contributor's run records: the caller's, or that of the first run. */
 function provenanceOf(source: ISarifSourceBinding | undefined, placed: readonly IPlacedRun[]): IJsonObject | undefined {
-  if (source !== undefined) return { repositoryUri: `https://github.com/${source.owner}/${source.repo}`, revisionId: source.commit };
+  if (source !== undefined) return provenanceEntry(source);
   for (const { run } of placed) {
     for (const entry of objects(run['versionControlProvenance'])) {
       const repositoryUri = textAt(entry, 'repositoryUri');
@@ -468,7 +469,7 @@ export function unifySarif(sources: readonly IUnifySource[], options: IUnifyOpti
   };
 
   for (const source of sources) {
-    const runs = readSource(source, diagnostics);
+    const runs = readSource(source, binding, diagnostics);
     if ('unusable' in runs) {
       miss(source.name, runs.unusable);
       continue;
