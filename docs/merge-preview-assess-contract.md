@@ -21,10 +21,10 @@ sarif-to-comment merge --source NAME=FILE [--source NAME=FILE]... --output FILE
 
 - `--source` names each contributor the caller expects. The name should say what was analyzed and stay the same between runs: a run with no `automationDetails.id` gets `NAME/`.
 - A source whose file is missing or unusable does not stop the others. The document records the gap as a run whose invocation failed.
-- `--repo` and `--commit`, given together, require every run to name that commit.
+- `--repo` and `--commit`, given together, name the reviewed commit. A run about another commit is refused, and a run that names none takes this one, so the caller vouches for it.
 - `--output` refuses to overwrite an existing file, as `init` does.
 
-Refused, with nothing written: two runs with the same tool and `automationDetails.id`, a generated id, runs about different commits, a run that names no commit, and malformed `sarifToComment` metadata.
+Refused, with nothing written: two runs with the same tool name and `automationDetails.id`, an id that is generated or doesn't end in `/`, runs about different commits, a run with no commit when `--commit` is not given, and malformed `sarifToComment` metadata.
 
 | Exit | Meaning |
 | --- | --- |
@@ -64,6 +64,6 @@ Exit status: 0 pass or warn; 2 fail; 1 usage or operational error.
 1. **An incomplete merge can't be shown.** Preparation refuses a document in which a run has `executionSuccessful: false`, and that is exactly how `merge` records a missing source. So `preview` and `publish` block the whole review, although the review design says to show what was found and mark it as incomplete. Which should win?
 2. **One unsupported finding blocks everything.** Multiple locations, related locations, code flows and suppressions are refused today, and refusal is for the whole document. That rule was made for one tool's file; merging makes it much more likely to trigger.
 3. **Credential in GitHub Actions.** Publishing needs a personal access token. Is that acceptable for a single developer adopting this alone, or should the Actions token be supported?
-4. **A run that names no commit.** The design calls this an error, and `merge` follows it. Common formatters, ESLint's included, don't record the commit, so every producer needs an extra step (the example uses `jq`). Should `merge` accept a `--commit` to fill it in?
+4. **A run that names no commit.** The design calls this an error. `merge` provisionally lets `--commit` fill it in, because common formatters, ESLint's included, don't record it. Is that acceptable?
 5. **Results marked `updated`.** The design has the caller choose whether they count as new or unchanged, with no default. That needs a required option on `preview`, `validate`, `publish` and `assess` alike when a file contains any. No option is proposed yet.
 6. **Exit status of `assess`.** 2 means "content refused" in the other commands. Here it would mean "the findings fail the check".

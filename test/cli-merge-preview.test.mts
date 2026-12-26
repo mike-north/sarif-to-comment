@@ -82,6 +82,17 @@ describe('merge', () => {
     assert.equal(fs.existsSync(path.join(dir, 'mixed.sarif')), false);
   });
 
+  test('gives a run that names no commit the one the caller names, and refuses it without one', () => {
+    const file = tool('bare', 'x');
+    const log = asRecord(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8')));
+    delete asRecord(asArray(log['runs'])[0])['versionControlProvenance'];
+    fs.writeFileSync(path.join(dir, file), JSON.stringify(log));
+    assert.equal(cli('merge', '--source', `bare=${file}`, '--output', 'unbound.sarif').status, 2);
+    const bound = cli('merge', '--source', `bare=${file}`, '--repo', 'acme/widgets', '--commit', repo.reviewedCommit, '--output', 'bound.sarif');
+    assert.equal(bound.status, 0, bound.stderr);
+    assert.deepEqual(runsIn('bound.sarif')[0]?.['versionControlProvenance'], [{ repositoryUri: 'https://github.com/acme/widgets', revisionId: repo.reviewedCommit }]);
+  });
+
   test('never overwrites an existing file', () => {
     fs.writeFileSync(path.join(dir, 'kept.sarif'), 'mine');
     const result = cli('merge', '--source', `app=${tool('app', 'x')}`, '--output', 'kept.sarif');

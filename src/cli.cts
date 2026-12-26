@@ -579,14 +579,16 @@ Options:
                                  an automationDetails.id gets "NAME/". Repeat
                                  it for each source.
   --output FILE                  New SARIF file; an existing file is refused.
-  --repo OWNER/REPO              Require every run to be about this repository's
-  --commit FULLSHA               ... full 40-character reviewed commit. Give
-                                 both or neither.
+  --repo OWNER/REPO              Bind the document to this repository ...
+  --commit FULLSHA               ... at this full 40-character reviewed commit. A
+                                 run that names another commit is refused; one
+                                 that names none takes this one. Give both or
+                                 neither.
 ${FORMAT_OPTION}
 Exit status:
   0  merged; every source reported
-  2  refused, nothing written: two runs are the same analysis, a run names no
-     commit, or the runs are about different commits
+  2  refused, nothing written: for example two runs are the same analysis, or
+     the runs are about different commits; every problem is listed
   3  merged and written, but a source produced nothing usable
   1  usage error or the file could not be created
 `,

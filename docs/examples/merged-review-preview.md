@@ -4,8 +4,8 @@
 
 ## What it does
 
-1. **Analyze.** One job per slice of the code runs ESLint and uploads a SARIF file. The job records the reviewed commit in `versionControlProvenance`, which ESLint's formatter leaves out.
-2. **Merge.** `merge` joins the files and gives each run its source's name as `automationDetails.id`. If a slice is missing it still writes what it has, then exits 3, so the run is red.
+1. **Analyze.** One job per slice of the code runs ESLint and uploads a SARIF file.
+2. **Merge.** `merge` joins the files and gives each run its source's name as `automationDetails.id`. ESLint's formatter doesn't record the commit, so `--commit` supplies it. If a slice is missing it still writes what it has, then exits 3, so the run is red.
 3. **Preview.** `preview` prepares the review from the local checkout and writes it to the run's summary page. After an incomplete merge it currently reports the review as blocked instead ([open question 1](../merge-preview-assess-contract.md#open-questions-for-the-owner)).
 
 Nothing is posted to the pull request.
